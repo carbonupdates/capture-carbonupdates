@@ -1,0 +1,19 @@
+{
+  "name": "capture-carbonupdates",
+  "private": true,
+  "type": "module",
+  "description": "capture.carbonupdates.com: anyone drops phone, drone, LiDAR, camera or sensor data of a real place; it is labelled, checked and turned into dated 3D.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "vendor": "node scripts/vendor.mjs",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@fontsource/mukta": "^5.2.0",
+    "@sparkjsdev/spark": "2.2.0",
+    "leaflet": "1.9.4",
+    "miniflare": "^4.0.0",
+    "three": "0.186.0",
+    "wrangler": "^4.40.0"
+  }
+}

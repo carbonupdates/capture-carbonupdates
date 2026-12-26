@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connect a sensor or camera | Capture</title>
+<link rel="stylesheet" href="/vendor/leaflet/leaflet.css"><link rel="stylesheet" href="/css/app.css"></head><body><div class="wrap">
+<header class="top"><a class="home" href="/">Carbon Updates Capture</a></header>
+<main><h1>Connect a sensor or camera</h1><p class="lead">Register the device once. It gets its own key and then sends by itself. Nothing is public until a person has accepted the device.</p>
+<form class="sheet" id="form">
+  <label class="field"><span>Device</span><select id="kind"><option value="sensor">Sensor (water level, rain, air, soil)</option><option value="cctv">Fixed camera (one still a minute at most)</option></select></label>
+  <label class="field"><span>Name</span><input type="text" id="name" maxlength="120" placeholder="For example: Trishuli water level, Betrawati bridge"></label>
+  <label class="field"><span>Who is responsible for it</span><input type="text" id="owner" maxlength="120" placeholder="Municipality, organisation or person"></label>
+  <label class="field"><span>Phone number or email</span><input type="text" id="contact" maxlength="120"></label>
+  <div><h3>Where it stands</h3><p class="soft">Tap the exact spot.</p><div class="map" id="map" style="margin-top:8px"></div></div>
+  <label class="tick"><input type="checkbox" id="consent"><span id="consent-text"></span></label>
+  <div class="row"><button class="btn main" type="submit">Connect device</button><p class="err" id="err" role="alert"></p></div>
+</form>
+<section class="sheet" id="done" hidden></section></main></div>
+<script src="/vendor/leaflet/leaflet.js"></script><script type="module" src="/js/connect.js"></script></body></html>

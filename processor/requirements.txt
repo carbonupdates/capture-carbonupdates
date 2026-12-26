@@ -1,0 +1,10 @@
+numpy
+opencv-python-headless
+requests
+pycolmap>=3.11
+laspy
+lazrs
+plyfile
+# 3D scenes also need an NVIDIA GPU with torch (already on Kaggle) and:
+# gsplat==1.5.3
+# .e57 scans also need: pye57

@@ -1,7 +1,8 @@
 // The example on the home page: one flat video frame that opens into 3D, on three dates.
 // About 50,000 coloured points, built here, drawn with plain WebGL so it is quick on phones.
 import { $ } from '/js/common.js';
-const cv = $('scene'), gl = cv.getContext('webgl', { alpha: true, antialias: true, premultipliedAlpha: true });
+const cv = $('scene'), small = matchMedia('(pointer: coarse)').matches; // phones: less graphics memory
+const gl = cv.getContext('webgl', { alpha: true, antialias: !small, premultipliedAlpha: true });
 if (!gl) $('demo').hidden = true; else start();
 function start() {
   let seed = 7; const R = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }, N = () => (R() + R() + R() - 1.5) / 1.5;
@@ -43,13 +44,14 @@ function start() {
       float d=9.5-q.z; gl_Position=vec4(q.x*v.y/v.z,q.y*v.y,(d-6.)/8.*d-d*.5,d); col=a*mix3.x+b*mix3.y+c*mix3.z; gl_PointSize=(l<fall?0.:s)*v.w/d; }`));
   gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, 'precision mediump float; varying vec3 col; void main(){ vec2 k=gl_PointCoord-.5; if(dot(k,k)>.25) discard; gl_FragColor=vec4(col,1.); }'));
   gl.linkProgram(prog); gl.useProgram(prog); gl.enable(gl.DEPTH_TEST);
-  const at = (name, data, n) => { const i = gl.getAttribLocation(prog, name); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 0, 0); };
+  const at = (name, data, n) => { const i = gl.getAttribLocation(prog, name); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 0, 0); data.length = 0; };
   at('p', P, 3); at('a', C[0], 3); at('b', C[1], 3); at('c', C[2], 3); at('s', S, 1); at('l', L, 1);
   const U = (n) => gl.getUniformLocation(prog, n), u = { m: U('mix3'), v: U('v'), t: U('turn'), f: U('fall') };
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches, FALL = [0.22, 0, 0.55];
   const now = { deep: still ? 1 : 0.02, turn: still ? 0.6 : 0, tilt: still ? 0.2 : 0.04, m: [1, 0, 0], fall: FALL[0] }, to = { deep: 1, turn: 0.6, tilt: 0.2, m: [1, 0, 0], fall: FALL[0] };
-  let going = false, last = 0;
+  let going = false, last = 0, resting = false;
   function draw(ts) {
+    if (resting) return;
     const k = still ? 1 : 1 - Math.exp(-Math.min(50, ts - last || 16) / 260); last = ts; let far = 0;
     const near = (a, b) => { far = Math.max(far, Math.abs(b - a)); return a + (b - a) * k; };
     for (const n of ['deep', 'turn', 'tilt', 'fall']) now[n] = near(now[n], to[n]);
@@ -58,13 +60,20 @@ function start() {
   }
   const wake = () => { if (!going) { going = true; last = performance.now(); requestAnimationFrame(draw); } };
   function paint() {
-    const r = Math.min(devicePixelRatio || 1, 2), w = Math.round(cv.clientWidth * r), h = Math.round(cv.clientHeight * r); if (!w || !h) return;
+    if (resting) return;
+    const r = Math.min(devicePixelRatio || 1, small ? 1.5 : 2), w = Math.round(cv.clientWidth * r), h = Math.round(cv.clientHeight * r); if (!w || !h) return;
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
     const zoom = 3.0 * Math.min(1, (w / h) * 1.12);
     gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniform3fv(u.m, now.m); gl.uniform4f(u.v, now.deep, zoom, w / h, h * zoom * 0.5); gl.uniform2f(u.t, now.turn, now.tilt); gl.uniform1f(u.f, now.fall); gl.drawArrays(gl.POINTS, 0, count);
   }
   new ResizeObserver(paint).observe(cv);
+  // Before a phone opens its gallery: keep a still picture and give all graphics memory back.
+  addEventListener('scene:rest', () => {
+    if (resting) return;
+    paint(); const im = new Image(); im.src = cv.toDataURL(); im.alt = 'Example: a stone chautari and tree in 3D'; im.className = 'still';
+    resting = true; gl.getExtension('WEBGL_lose_context')?.loseContext(); cv.width = cv.height = 1; cv.replaceWith(im); $('dates').hidden = true;
+  });
   const open = () => { $('demo').classList.add('open'); wake(); };
   if (still) open(); else setTimeout(open, 1100); // first the flat frame, then it opens
   let hold = null;

@@ -7,7 +7,7 @@ $('lang').textContent = lang === 'ne' ? 'English' : 'नेपाली';
 $('lang').onclick = () => setLang(lang === 'ne' ? 'en' : 'ne');
 const KIND = { phone: 'Phone', drone: 'Drone', lidar: 'LiDAR', cctv: 'Fixed camera', sensor: 'Sensor' };
 const show = (...ids) => { for (const s of ['start', 'details', 'ask', 'state']) $(s).hidden = !ids.includes(s); $('flow').hidden = !ids.length || ids.includes('start'); document.body.classList.toggle('home', ids.includes('start')); };
-let cfg = { minPhotos: 30, types: [] }, cap = null, live = null, items = [], view = null;
+let cfg = { minPhotos: 30, types: [] }, cap = null, items = [], view = null;
 const auth = () => ({ 'x-capture-token': cap.token });
 
 // ── Places already captured (left out while there are none) ──
@@ -35,16 +35,21 @@ async function fromDrop(dt) { // folders too
   return out;
 }
 $('more').onclick = () => $('pick').click();
-// One main button everywhere: the camera on a phone, the file picker on a computer.
+// One main button everywhere: choose a video. The page never opens the camera itself: on many Android phones the camera
+// needs so much memory that the browser is closed behind it, and the new video is lost.
 const phone = matchMedia('(pointer: coarse)').matches;
 let subject = '';
-const film = () => { here().then((p) => { live = p; }).catch(() => {}); $('camera').click(); };
+const choose = () => { if (phone) { store.set('picking', Date.now()); dispatchEvent(new Event('scene:rest')); $('gallery').click(); } else $('pick').click(); };
+const back = () => store.del('picking');
+{ // Still set when the page loads: the phone closed the browser while the picker was open.
+  const at = store.get('picking'); back();
+  if (phone && at && Date.now() - at < 30 * 60e3) $('start-err').textContent = t('Your phone closed this page to free memory. Your video is still in your gallery. Close other apps, then choose it again.');
+}
 function wire(root) {
-  for (const b of root.querySelectorAll('[data-start]')) { if (!phone) { b.dataset.t = 'Upload a video'; b.textContent = t('Upload a video'); } b.onclick = phone ? film : () => $('pick').click(); }
-  for (const b of root.querySelectorAll('[data-choose]')) b.onclick = () => $('pick').click();
+  for (const b of root.querySelectorAll('[data-start]')) b.onclick = choose;
 }
 wire(document);
-if (!phone) { $('have').hidden = true; }
+$('first').hidden = !phone;
 new IntersectionObserver(([e]) => $('stick').classList.toggle('on', !e.isIntersecting && phone)).observe($('cta'));
 const ADVICE = {
   temple: 'Circle it once at eye level. If there is space, add a second circle with the phone held high to catch the roof.',
@@ -61,22 +66,22 @@ $('subjects').onclick = (e) => {
   if (was) { subject = ''; return; }
   subject = b.dataset.s; b.setAttribute('aria-expanded', 'true');
   const d = document.createElement('div'); d.className = 'advice';
-  d.innerHTML = `<p>${esc(t(ADVICE[subject]))}</p><div class="row"><button class="btn go" type="button" data-start>${esc(t('Film it now'))}</button>${phone ? `<button class="btn quiet" type="button" data-choose>${esc(t('I already have a video'))}</button>` : ''}</div>`;
+  d.innerHTML = `<p>${esc(t(ADVICE[subject]))}</p><div class="row"><button class="btn go" type="button" data-start>${esc(t('Upload a video'))}</button></div>`;
   const list = [...$('subjects').querySelectorAll('[data-s]')], n = list.indexOf(b), two = getComputedStyle($('subjects')).gridTemplateColumns.split(' ').length > 1;
   list[two ? n | 1 : n].after(d); wire(d);
 };
 $('pick').onchange = () => { add([...$('pick').files]); $('pick').value = ''; };
-$('camera').onchange = () => { add([...$('camera').files], true); $('camera').value = ''; };
+$('gallery').onchange = () => { back(); add([...$('gallery').files]); $('gallery').value = ''; };
+$('gallery').addEventListener('cancel', back);
 
 // ── Uploading ──
-async function add(list, filmed) {
+async function add(list) {
   $('start-err').textContent = '';
   list = list.filter((f) => f.size && !/^(\.|Thumbs\.db$|desktop\.ini$)/i.test(f.name));
   const known = list.filter((f) => !cfg.types.length || cfg.types.includes((f.name.toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1]));
   const odd = list.length - known.length;
   if (!known.length) { if (list.length) $('start-err').textContent = 'These file types can’t be used. Drop photos, videos, .las/.laz/.ply scans, or .csv/.json readings.'; return; }
   try { if (!cap) cap = await call('/api/captures', { method: 'POST' }); } catch (e) { $('start-err').textContent = e.message; return; }
-  if (!filmed) live = null;
   items.push(...known.map((file) => ({ file, name: file.name, size: file.size, sent: 0, state: 'waiting' })));
   $('send-err').textContent = odd ? `${odd} file${odd > 1 ? 's were' : ' was'} skipped: that type can’t be used.` : '';
   const first = $('details').hidden; show('details'); if (first) scrollTo(0, 0); draw(); pump();
@@ -89,7 +94,7 @@ async function stayAwake() {
 }
 document.addEventListener('visibilitychange', stayAwake);
 function pump() {
-  while (busy < 3) {
+  while (busy < (phone ? 2 : 3)) { // each holds one 10 MB piece
     const it = items.find((i) => i.state === 'waiting');
     if (!it) break;
     it.state = 'up'; busy++;
@@ -140,7 +145,7 @@ $('send').onclick = async () => {
   for (const i of items.filter((x) => x.state === 'bad' && x.id)) await remove(i);
   sending = true; draw();
   try {
-    const v = await call(`/api/captures/${cap.id}/submit`, { method: 'POST', headers: auth(), body: { title: $('title').value, note: subject ? `Subject: ${subject}` : '', contact: $('contact').value, consent: $('consent').checked, privatePlace: $('private').checked, position: live ? { ...live, live: true } : null } });
+    const v = await call(`/api/captures/${cap.id}/submit`, { method: 'POST', headers: auth(), body: { title: $('title').value, note: subject ? `Subject: ${subject}` : '', contact: $('contact').value, consent: $('consent').checked, privatePlace: $('private').checked, position: null } });
     store.set('contact', $('contact').value); store.set(`cap:${cap.id}`, cap.token);
     history.replaceState(null, '', `/c/${cap.id}#${cap.token}`);
     render(v);

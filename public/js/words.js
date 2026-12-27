@@ -2,7 +2,8 @@
 const NE = {
   "Film a place. Get it back in 3D.": "ठाउँ खिच्नुहोस्। 3D मा पाउनुहोस्।",
   "Walk around it with your phone for 60 seconds. We put it on the map, in 3D, with today’s date.": "फोन लिएर ६० सेकेन्ड वरिपरि हिँड्नुहोस्। हामी त्यसलाई मितिसहित 3D मा नक्सामा राख्छौं।",
-  "I already have a video": "मसँग भिडियो छ",
+  "Film with your phone’s camera first, then choose the video here.": "पहिले फोनको क्यामेराले खिच्नुहोस्, अनि भिडियो यहाँ छान्नुहोस्।",
+  "Your phone closed this page to free memory. Your video is still in your gallery. Close other apps, then choose it again.": "मेमोरी खाली गर्न फोनले यो पेज बन्द गर्‍यो। भिडियो ग्यालरीमै छ। अरू एप बन्द गरेर फेरि छान्नुहोस्।",
   "Upload a video": "भिडियो राख्नुहोस्",
   "No account needed.": "खाता चाहिँदैन।",
   "April": "वैशाख",

@@ -13,8 +13,8 @@
   <div class="in"><div>
     <h1 data-t="Film a place. Get it back in 3D.">Film a place. Get it back in 3D.</h1>
     <p class="lead" data-t="Walk around it with your phone for 60 seconds. We put it on the map, in 3D, with today’s date.">Walk around it with your phone for 60 seconds. We put it on the map, in 3D, with today’s date.</p>
-    <div class="row hero-actions" id="cta"><button class="btn go" type="button" data-start data-t="Film it now">Film it now</button><button class="btn" type="button" data-choose id="have" data-t="I already have a video">I already have a video</button></div>
-    <p class="under" data-t="No account needed.">No account needed.</p><p class="err" id="start-err" role="alert"></p>
+    <div class="row hero-actions" id="cta"><button class="btn go" type="button" data-start data-t="Upload a video">Upload a video</button></div>
+    <p class="under" id="first" data-t="Film with your phone’s camera first, then choose the video here." hidden>Film with your phone’s camera first, then choose the video here.</p><p class="under" data-t="No account needed.">No account needed.</p><p class="err" id="start-err" role="alert"></p>
   </div>
   <div class="demo" id="demo"><canvas id="scene" role="img" aria-label="Example: a stone chautari and tree in 3D. Drag to turn it."></canvas><div class="finder"></div>
     <div class="dates" role="group" id="dates"><button type="button" data-d="0" aria-pressed="true" data-t="April">April</button><button type="button" data-d="1" aria-pressed="false" data-t="July">July</button><button type="button" data-d="2" aria-pressed="false" data-t="November">November</button><span data-t="Drawn example. Drag to turn it.">Drawn example. Drag to turn it.</span></div></div>
@@ -26,9 +26,9 @@
   <div><h2 data-t="One slow circle is all it takes">One slow circle is all it takes</h2><ol><li data-t="Stand a few steps back, so the whole thing fits in view.">Stand a few steps back, so the whole thing fits in view.</li><li data-t="Press record and walk around it slowly, for 30 to 60 seconds.">Press record and walk around it slowly, for 30 to 60 seconds.</li><li data-t="Keep it in the middle. Don’t stop, zoom or turn on the spot.">Keep it in the middle. Don’t stop, zoom or turn on the spot.</li></ol></div></div></section>
 <section class="band"><div class="wrap"><h2 data-t="Before you send it">Before you send it</h2><div class="asks"><div><h3 data-t="Who sees my video?">Who sees my video?</h3><p data-t="Only our reviewers. The video itself is never published, only the 3D made from it, after a person has checked it.">Only our reviewers. The video itself is never published, only the 3D made from it, after a person has checked it.</p></div><div><h3 data-t="What do I get?">What do I get?</h3><p data-t="A page with your place in 3D, its date and its local government. You can share the link with anyone.">A page with your place in 3D, its date and its local government. You can share the link with anyone.</p></div><div><h3 data-t="Can I take it back?">Can I take it back?</h3><p data-t="Yes. Your private link deletes everything you sent, at any time.">Yes. Your private link deletes everything you sent, at any time.</p></div><div><h3 data-t="Why film the same place again?">Why film the same place again?</h3><p data-t="Each new visit adds a date. Together they show how a place changes, season by season or after a disaster.">Each new visit adds a date. Together they show how a place changes, season by season or after a disaster.</p></div></div></div></section>
 <section class="band" id="seen-band" style="padding-top:0" hidden><div class="wrap"><h2 data-t="Places people have captured">Places people have captured</h2><div class="seen" id="seen"></div></div></section>
-<section class="band last"><div class="wrap"><h2 data-t="Which place near you should not be forgotten?">Which place near you should not be forgotten?</h2><div class="row"><button class="btn go" type="button" data-start data-t="Film it now">Film it now</button></div></div></section>
+<section class="band last"><div class="wrap"><h2 data-t="Which place near you should not be forgotten?">Which place near you should not be forgotten?</h2><div class="row"><button class="btn go" type="button" data-start data-t="Upload a video">Upload a video</button></div></div></section>
 <footer><div class="wrap foot"><span data-t="Drone footage, LiDAR scans and sensor tables work too. Drop them anywhere on this page.">Drone footage, LiDAR scans and sensor tables work too. Drop them anywhere on this page.</span><a href="/connect" data-t="Connect a sensor or camera">Connect a sensor or camera</a><a href="https://world.carbonupdates.com">Carbon Updates World</a></div></footer>
-<div class="stick" id="stick"><button class="btn go" type="button" data-start data-t="Film it now">Film it now</button></div>
+<div class="stick" id="stick"><button class="btn go" type="button" data-start data-t="Upload a video">Upload a video</button></div>
 </div>
 <div class="wrap" id="flow" hidden><header class="top"><a class="home" href="/">Carbon Updates Capture</a></header>
 <section id="details" class="sheet" hidden>
@@ -46,5 +46,5 @@
 <section id="state" class="sheet" hidden aria-live="polite"></section></div>
 </main>
 <div class="dropping" id="dropping" hidden data-t="Drop it here">Drop it here</div>
-<input type="file" id="pick" multiple hidden><input type="file" id="camera" accept="video/*" capture="environment" hidden>
+<input type="file" id="pick" multiple hidden><input type="file" id="gallery" accept="video/*,image/*" multiple hidden>
 <script src="/vendor/leaflet/leaflet.js"></script><script type="module" src="/js/app.js"></script><script type="module" src="/js/scene.js"></script><script type="module" src="/js/install.js"></script></body></html>

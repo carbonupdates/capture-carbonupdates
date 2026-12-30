@@ -4,7 +4,7 @@ import { photo, server } from './helpers.mjs';
 let S;
 before(async () => { S = await server(8791); }); after(() => S?.stop());
 const http = async (m, p, { body, raw, h = {} } = {}) => { const r = await fetch(S.base + p, { method: m, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...h }, body: raw ?? (body ? JSON.stringify(body) : undefined) }); const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; } return { s: r.status, j, r }; };
-const R = { authorization: 'Bearer rk' }, P = { authorization: 'Bearer pk' };
+const R = { 'x-reviewer': 'ram@example.org' }, P = { authorization: 'Bearer pk' };
 const start = async () => { const c = (await http('POST', '/api/captures')).j; c.h = { 'x-capture-token': c.token }; return c; };
 async function put(c, name, data) {
   const f = await http('POST', `/api/captures/${c.id}/files`, { h: c.h, body: { name, size: data.length } }); if (f.s !== 201) return f;
@@ -12,7 +12,7 @@ async function put(c, name, data) {
   return http('POST', `/api/captures/${c.id}/files/${f.j.id}/complete`, { h: c.h, body: { parts } });
 }
 const send = (c, x = {}) => http('POST', `/api/captures/${c.id}/submit`, { h: c.h, body: { contact: '9800000000', consent: true, ...x } });
-const decide = (id, action, x = {}) => http('POST', `/api/review/captures/${id}`, { h: R, body: { action, reviewer: 'Test', ...x } });
+const decide = (id, action, x = {}) => http('POST', `/desk/captures/${id}`, { h: R, body: { action, ...x } });
 const now = Date.now();
 
 test('photo with GPS: no questions, one check, on the map without its GPS; second date joins the same place', async () => {
@@ -38,6 +38,20 @@ test('photo with GPS: no questions, one check, on the map without its GPS; secon
   assert.equal((await http('GET', `/api/places/${pl[0].id}`)).j.captures.length, 1);
   assert.equal((await http('DELETE', `/api/captures/${c.id}`, { h: { 'x-capture-token': 'wrong' } })).s, 404);
 });
+test('reviewing: only through the private door, under the signed-in name, and a file only with its own capture', async () => {
+  assert.deepEqual((await http('GET', '/desk/ping')).j, { ok: true });
+  const c = await start(); await put(c, 'IMG_9.jpg', photo({ lat: 27.95, lng: 85.2, date: '2026:12:05 10:00:00' })); const v = (await send(c, { title: 'Pipal' })).j; assert.ok(v.files, JSON.stringify(v));
+  const d = await start(); await put(d, 'IMG_8.jpg', photo({ lat: 27.96, lng: 85.21, date: '2026:12:05 10:00:00' })); await send(d, { title: 'Other' });
+  assert.equal((await http('GET', `/desk/captures/${c.id}/file/${v.files[0].id}`)).s, 200); assert.equal((await http('GET', `/desk/captures/${d.id}/file/${v.files[0].id}`)).s, 404);
+  const part = await fetch(`${S.base}/desk/captures/${c.id}/file/${v.files[0].id}`, { headers: { range: 'bytes=0-9' } }); assert.equal(part.status, 206); assert.equal((await part.arrayBuffer()).byteLength, 10);
+  assert.equal((await http('POST', `/desk/captures/${c.id}`, { body: { action: 'reject', note: 'x' } })).s, 400, 'no name, no decision');
+  assert.equal((await decide(c.id, 'sort', { what: 'castle' })).s, 400); assert.equal((await decide(c.id, 'sort', { what: 'tree' })).j.what, 'tree');
+  assert.equal((await decide(c.id, 'approve', { reviewer: 'Somebody else' })).j.what, 'tree'); await decide(d.id, 'approve');
+  const ev = (await http('GET', `/desk/captures/${c.id}`)).j.events.find((e) => e.action === 'approve'); assert.equal(ev.actor, 'ram@example.org', 'the signed-in person, whatever the request says');
+  const g = (await http('GET', '/api/feed.geojson')).j.features, type = (t) => g.find((f) => f.properties.title === t).properties.type; assert.equal(type('Pipal'), 'tree'); assert.equal(type('Other'), 'place');
+  assert.equal(JSON.stringify(g).includes('ram@example.org'), false);
+});
+
 test('video that says nothing: asked for device, place and date; then processing', async () => {
   const c = await start(); await put(c, 'clip.mp4', Buffer.alloc(5000, 1));
   let v = (await send(c)).j; assert.deepEqual(v.issues.map((i) => i.id), ['source', 'location', 'date']);
@@ -81,7 +95,7 @@ test('camera stills stay hidden until looked at', async () => {
   const d = (await http('POST', '/api/devices', { body: { kind: 'cctv', name: 'Bridge', owner: 'Ward 4', contact: 'a@b.np', consent: true, position: { lat: 27.94, lng: 85.14 } } })).j, K = { authorization: `Bearer ${d.key}` };
   assert.equal((await http('POST', '/api/feed/frame', { h: K, raw: photo({ lat: 1, lng: 1 }) })).s, 200);
   const pid = (await decide(d.id, 'approve')).j.placeId; assert.equal((await http('GET', `/api/places/${pid}`)).j.captures[0].pictures.length, 0);
-  const f = (await http('GET', `/api/review/captures/${d.id}`, { h: R })).j.files[0]; assert.equal(f.status, 'held');
+  const f = (await http('GET', `/desk/captures/${d.id}`, { h: R })).j.files[0]; assert.equal(f.status, 'held');
   await decide(d.id, 'stills', { seen: [f.id], keep: [f.id] }); const p = (await http('GET', `/api/places/${pid}`)).j.captures[0].pictures; assert.equal(p.length, 1); assert.equal((await http('GET', p[0].url)).s, 200);
 });
 test('abuse: wrong types, oversized pieces, too many starts', async () => {

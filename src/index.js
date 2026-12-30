@@ -1,3 +1,4 @@
+import { WorkerEntrypoint } from 'cloudflare:workers';
 import { ensureSchema, parse } from './db.js';
 import * as M from './meta.js';
 import { label, localGov, unitById, metres, recipes, MIN_PHOTOS } from './label.js';
@@ -65,6 +66,22 @@ export default {
     }
   },
 };
+// The door for reviewing. It has no web address: only a Worker in this account that is bound to it (tags.carbonupdates.com)
+// can knock. Tags signs people in, decides who may see what, and says here who is deciding.
+export class Review extends WorkerEntrypoint {
+  async fetch(request) {
+    const url = new URL(request.url);
+    try {
+      if (url.pathname === '/ping') return json({ ok: true });
+      await ensureSchema(this.env);
+      return await review(request, this.env, url, url.pathname.slice(1), str(request.headers.get('x-reviewer'), 200));
+    } catch (e) {
+      if (e instanceof Stop) return json({ error: e.message }, e.status);
+      console.error('review', url.pathname, e?.stack || e);
+      return json({ error: 'Something went wrong on our side. Try again.' }, 500);
+    }
+  }
+}
 function secure(res, html = false) {
   const r = new Response(res.body, res);
   r.headers.set('x-content-type-options', 'nosniff');
@@ -332,7 +349,7 @@ async function feedFrame(request, env) {
 }
 
 // ── Review (Action calls these, or the /review page) ─────────────────────────
-async function review(request, env, url, rest) {
+async function review(request, env, url, rest, by = '') {
   const method = request.method; let m;
   if (rest === 'queue' && method === 'GET') {
     const rows = await all(env, `SELECT c.*, d.owner, d.last_seen,
@@ -343,16 +360,26 @@ async function review(request, env, url, rest) {
     const helper = await one(env, 'SELECT MAX(beat_at) t FROM jobs');
     return json({ helperSeen: helper.t, captures: rows.map((r) => ({ ...adminOut(r), jobs: js.filter((j) => j.capture_id === r.id).map((j) => ({ ...j, stats: parse(j.stats, {}) })) })) });
   }
+  if ((m = rest.match(/^captures\/([\w-]{36})\/brief$/)) && method === 'GET') return json(adminOut((await one(env, 'SELECT * FROM captures WHERE id = ?', m[1])) || stop('Not found.', 404)));
+  if ((m = rest.match(/^captures\/([\w-]{36})\/file\/([\w-]{36})$/)) && method === 'GET') { // the file must belong to that capture
+    const f = (await one(env, 'SELECT * FROM files WHERE id = ? AND capture_id = ?', m[2], m[1])) || stop('Not found.', 404);
+    return stream(request, env, f.key, f.name, true);
+  }
+  if ((m = rest.match(/^captures\/([\w-]{36})\/model\/([\w-]{36})$/)) && method === 'GET') {
+    const j = await one(env, `SELECT * FROM jobs WHERE id = ? AND capture_id = ? AND status = 'done'`, m[2], m[1]);
+    if (!j?.output_key) stop('Not found.', 404);
+    return stream(request, env, j.output_key, 'model.ply', true);
+  }
   if ((m = rest.match(/^captures\/([\w-]{36})$/)) && method === 'GET') {
     const c = (await one(env, 'SELECT * FROM captures WHERE id = ?', m[1])) || stop('Not found.', 404);
     const files = await all(env, 'SELECT id, name, size, kind, source, status, lat, lng, taken_at, meta FROM files WHERE capture_id = ? ORDER BY status, taken_at DESC LIMIT 300', c.id);
     const pl = await all(env, 'SELECT * FROM places');
     return json({ ...adminOut(c), files, makes: recipes(files), readings: await series(env, c.id, 200),
-      jobs: await all(env, 'SELECT id, recipe, status, step, error, stats, output_size FROM jobs WHERE capture_id = ?', c.id),
+      jobs: await all(env, `SELECT id, recipe, status, step, error, stats, output_size, CASE WHEN output_key LIKE '%.spz' THEN 'spz' ELSE 'ply' END ext FROM jobs WHERE capture_id = ?`, c.id),
       events: await all(env, 'SELECT actor, action, detail, at FROM events WHERE capture_id = ? ORDER BY at', c.id),
       nearby: c.lat == null ? [] : pl.map((p) => ({ id: p.id, name: p.name, metres: Math.round(metres(p, c)) })).filter((p) => p.metres < 300).sort((a, b) => a.metres - b.metres).slice(0, 8) });
   }
-  if ((m = rest.match(/^captures\/([\w-]{36})$/)) && method === 'POST') return decide(request, env, m[1]);
+  if ((m = rest.match(/^captures\/([\w-]{36})$/)) && method === 'POST') return decide(request, env, m[1], by);
   if ((m = rest.match(/^file\/([\w-]{36})$/)) && method === 'GET') {
     const f = (await one(env, 'SELECT * FROM files WHERE id = ?', m[1])) || stop('Not found.', 404);
     return stream(request, env, f.key, f.name, true);
@@ -364,15 +391,22 @@ async function review(request, env, url, rest) {
   }
   return stop('Not found.', 404);
 }
-const adminOut = (c) => ({ id: c.id, status: c.status, mode: c.mode, title: c.title, note: c.note, contact: c.contact, owner: c.owner, lastSeen: c.last_seen, lat: c.lat, lng: c.lng, locatedBy: c.located_by,
+const WHAT = ['place', 'tree'];
+const adminOut = (c) => ({ id: c.id, status: c.status, what: c.what || '', publishedAt: c.published_at, mode: c.mode, title: c.title, note: c.note, contact: c.contact, owner: c.owner, lastSeen: c.last_seen, lat: c.lat, lng: c.lng, locatedBy: c.located_by,
   localGov: c.lg_id ? unitById(c.lg_id) : null, takenAt: c.taken_at, takenBy: c.taken_by, sources: parse(c.sources, []), issues: parse(c.issues, []), placeId: c.place_id, privatePlace: !!c.private_place,
   reviewNote: c.review_note, submittedAt: c.submitted_at, updatedAt: c.updated_at, fileCount: c.files, bytes: c.bytes, held: c.held, readingCount: c.readings });
-async function decide(request, env, id) {
+async function decide(request, env, id, by) {
   const b = await body(request), c = (await one(env, 'SELECT * FROM captures WHERE id = ?', id)) || stop('Not found.', 404);
-  const who = str(b.reviewer, 80) || stop('Give your name, so the record shows who decided.'), ts = now();
+  const who = by || str(b.reviewer, 80) || stop('Give your name, so the record shows who decided.'), ts = now();
   const set = async (status, extra = '') => { await run(env, 'UPDATE captures SET status = ?, reviewer = ?, review_note = ?, updated_at = ? WHERE id = ?', status, who, str(b.note, 500), ts, id); await log(env, id, who, `${b.action}${extra}`, b.note); };
   const need = (...s) => s.includes(c.status) || stop(`This capture is now "${c.status.replace('_', ' ')}", so that is no longer possible. Reload the list.`, 409);
+  if (b.what != null && !WHAT.includes(b.what)) stop('Choose what this shows.');
   switch (b.action) {
+    case 'sort':
+      if (!b.what) stop('Choose what this shows.');
+      await run(env, 'UPDATE captures SET what = ?, updated_at = ? WHERE id = ?', b.what, ts, id);
+      await log(env, id, who, 'sorted', b.what);
+      break;
     case 'move': {
       need('in_review', 'final_check');
       const p = pos(b.position) || stop('Place the pin first.'), g = localGov(p.lat, p.lng);
@@ -394,7 +428,7 @@ async function decide(request, env, id) {
         batch.push(q(env, 'INSERT INTO places (id, name, lat, lng, lg_id, private_place, created_at) VALUES (?,?,?,?,?,?,?)', place, str(b.title, 120) || c.title || (u ? `A place in ${u.name}` : 'A place'), c.lat, c.lng, c.lg_id, b.privatePlace ?? c.private_place ? 1 : 0, ts));
       } else if (b.privatePlace ?? c.private_place) batch.push(q(env, 'UPDATE places SET private_place = 1 WHERE id = ?', place));
       for (const r of want) batch.push(q(env, 'INSERT INTO jobs (id, capture_id, recipe, created_at) VALUES (?,?,?,?)', uid(), id, r, ts));
-      batch.push(q(env, 'UPDATE captures SET place_id = ? WHERE id = ?', place, id));
+      batch.push(q(env, `UPDATE captures SET place_id = ?, what = COALESCE(?, NULLIF(what, ''), 'place') WHERE id = ?`, place, b.what ?? null, id));
       if (!want.length) batch.push(q(env, 'UPDATE captures SET published_at = ? WHERE id = ?', ts, id));
       await env.DB.batch(batch);
       await set(want.length ? 'queued' : 'published');
@@ -519,8 +553,9 @@ async function publicMedia(request, env, what, id) {
 }
 const shown = (p) => (p.private_place ? { lat: Math.round(p.lat * 1000) / 1000, lng: Math.round(p.lng * 1000) / 1000, approximate: true } : { lat: p.lat, lng: p.lng, approximate: false });
 async function places(env) {
-  const rows = await all(env, `SELECT p.*, COUNT(c.id) n, MIN(c.taken_at) first, MAX(c.taken_at) last, GROUP_CONCAT(c.sources) src FROM places p JOIN captures c ON c.place_id = p.id AND c.status = 'published' GROUP BY p.id ORDER BY last DESC LIMIT 2000`);
-  return rows.map((p) => ({ id: p.id, name: p.name, ...shown(p), localGov: p.lg_id ? unitById(p.lg_id) : null, captures: p.n, first: p.first, last: p.last, sources: [...new Set((p.src || '').match(/[a-z]+/g) || [])].sort() }));
+  const rows = await all(env, `SELECT p.*, COUNT(c.id) n, MIN(c.taken_at) first, MAX(c.taken_at) last, GROUP_CONCAT(c.sources) src,
+    (SELECT what FROM captures w WHERE w.place_id = p.id AND w.status = 'published' AND w.what <> '' ORDER BY w.taken_at DESC LIMIT 1) what FROM places p JOIN captures c ON c.place_id = p.id AND c.status = 'published' GROUP BY p.id ORDER BY last DESC LIMIT 2000`);
+  return rows.map((p) => ({ id: p.id, name: p.name, what: p.what || 'place', ...shown(p), localGov: p.lg_id ? unitById(p.lg_id) : null, captures: p.n, first: p.first, last: p.last, sources: [...new Set((p.src || '').match(/[a-z]+/g) || [])].sort() }));
 }
 async function series(env, captureId, max = 600) {
   const rows = await all(env, 'SELECT metric, unit, at, value FROM readings WHERE capture_id = ? ORDER BY at DESC LIMIT 20000', captureId), by = new Map();
@@ -543,6 +578,6 @@ async function placeView(env, id) {
 }
 async function geojson(env) { // what world.carbonupdates.com reads
   const f = (await places(env)).map((p) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] },
-    properties: { kind: 'capture', id: p.id, title: p.name, localGov: p.localGov?.name, localGovId: p.localGov?.id, district: p.localGov?.district, province: p.localGov?.province, approximate: p.approximate, captures: p.captures, sources: p.sources, first: p.first, last: p.last, url: `${env.SITE_URL}/place/${p.id}`, api: `${env.SITE_URL}/api/places/${p.id}` } }));
+    properties: { kind: 'capture', type: p.what, id: p.id, title: p.name, localGov: p.localGov?.name, localGovId: p.localGov?.id, district: p.localGov?.district, province: p.localGov?.province, approximate: p.approximate, captures: p.captures, sources: p.sources, first: p.first, last: p.last, url: `${env.SITE_URL}/place/${p.id}`, api: `${env.SITE_URL}/api/places/${p.id}` } }));
   return json({ type: 'FeatureCollection', features: f }, 200, { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=60', 'content-type': 'application/geo+json' });
 }

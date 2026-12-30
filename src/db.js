@@ -48,5 +48,12 @@ const SQL = [
   `CREATE INDEX IF NOT EXISTS events_capture ON events (capture_id, at)`,
 ];
 let ready = null;
-export const ensureSchema = (env) => (ready ||= env.DB.batch(SQL.map((s) => env.DB.prepare(s))).catch((e) => { ready = null; throw e; }));
+// Added after the first version, on first use, so an update needs no migration.
+async function build(env) {
+  await env.DB.batch(SQL.map((s) => env.DB.prepare(s)));
+  const have = (await env.DB.prepare(`SELECT name FROM pragma_table_info('captures')`).all()).results.map((c) => c.name);
+  // What the reviewer says it shows: place or tree. Empty until someone has decided.
+  if (!have.includes('what')) await env.DB.prepare(`ALTER TABLE captures ADD COLUMN what TEXT NOT NULL DEFAULT ''`).run().catch((e) => { if (!/duplicate column/i.test(e.message)) throw e; });
+}
+export const ensureSchema = (env) => (ready ||= build(env).catch((e) => { ready = null; throw e; }));
 export const parse = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };

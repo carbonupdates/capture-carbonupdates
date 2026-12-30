@@ -1,0 +1,2 @@
+{ "name": "desk", "main": "index.js", "compatibility_date": "2026-09-01",
+  "services": [{ "binding": "CAPTURE", "service": "capture-carbonupdates" }, { "binding": "REVIEW", "service": "capture-carbonupdates", "entrypoint": "Review" }] }

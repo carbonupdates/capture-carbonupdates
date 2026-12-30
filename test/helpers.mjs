@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 /** Smallest JPEG-like file with real EXIF: GPS, date, camera make. */
@@ -20,10 +20,11 @@ export function photo({ lat, lng, date, make = 'Apple', orientation = 1, pad = 0
   return Buffer.concat([Buffer.from([0xff, 0xd8]), app1, Buffer.from([0xff, 0xda, 0, 2, 1, 2, 3]), Buffer.alloc(pad, 7), Buffer.from([0xff, 0xd9])]);
 }
 export async function server(port) {
-  const dir = mkdtempSync(join(tmpdir(), 'cap-'));
-  const p = spawn('node_modules/.bin/wrangler', ['dev', '--port', String(port), '--persist-to', dir, '--var', 'REVIEW_KEY:rk', '--var', 'PROCESSOR_KEY:pk', '--show-interactive-dev-session=false'], { env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' }, detached: true });
+  const dir = mkdtempSync(join(tmpdir(), 'cap-')), cfg = 'wrangler.test.jsonc'; // the real settings plus a test key
+  writeFileSync(cfg, readFileSync('wrangler.jsonc', 'utf8').replace('"vars": {', '"vars": { "PROCESSOR_KEY": "pk",'));
+  const p = spawn('node_modules/.bin/wrangler', ['dev', '-c', 'test/desk/wrangler.jsonc', '-c', cfg, '--port', String(port), '--ip', '127.0.0.1', '--persist-to', dir, '--show-interactive-dev-session=false'], { env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' }, detached: true });
   let out = ''; p.stdout.on('data', (x) => { out += x; }); p.stderr.on('data', (x) => { out += x; });
   const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${base}/api/config`)).ok) return { base, log: () => out, stop: () => { try { process.kill(-p.pid); } catch { /* gone */ } rmSync(dir, { recursive: true, force: true }); } }; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 500)); }
+  for (let i = 0; i < 120; i++) { try { if ((await fetch(`${base}/api/config`)).ok) return { base, log: () => out, stop: () => { try { process.kill(-p.pid); } catch { /* gone */ } rmSync(dir, { recursive: true, force: true }); rmSync(cfg, { force: true }); } }; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 500)); }
   throw new Error(`server did not start\n${out}`);
 }

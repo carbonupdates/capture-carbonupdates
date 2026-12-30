@@ -122,6 +122,7 @@ test('another platform sends a file, the missing details are filled in here, and
   const o = (await out()).find((u) => u.id === c.id); assert.equal(o.state, 'published'); assert.equal(o.type, 'tree'); assert.equal(o.approximate, true); assert.equal(JSON.stringify(o).includes('9811111111'), false); assert.equal(o.via, undefined);
   assert.equal((await go('GET', `/${c.id}`)).j.page.endsWith(`/place/${o.placeId}`), true);
   assert.equal((await out(`?t=${o.updatedAt}&id=${o.id}`)).some((u) => u.id === c.id), false, 'carries on after the last one');
+  const mine = async (h = V, q = '') => (await http('GET', `/desk/intake/changes${q}`, { h })).j.sent, told = (await mine()).find((x) => x.id === c.id); assert.equal(told.status, 'published'); assert.equal(told.ref, 'm1'); assert.equal((await mine({ 'x-via-id': 'link-2' })).length, 0, 'only their own'); assert.equal((await mine(V, `?t=${told.updatedAt}&id=${told.id}`)).some((x) => x.id === c.id), false);
   await decide(c.id, 'unpublish'); await later(); assert.deepEqual(Object.keys((await out(`?t=${o.updatedAt}&id=${o.id}`)).find((u) => u.id === c.id)).sort(), ['id', 'state', 'updatedAt']);
 });
 test('a file is fetched from a link, and what the platform says fills only the gaps', async () => {
@@ -141,6 +142,13 @@ test('another platform sends a large file in pieces', async () => {
   const piece = (n) => { const d = data.subarray((n - 1) * f.partSize, n * f.partSize); return go('PUT', `/${c.id}/big/${f.fileId}/part?n=${n}`, { raw: d, h: { 'x-size': String(d.length) } }); };
   const parts = [(await piece(1)).j]; assert.equal((await go('POST', `/${c.id}/send`)).s, 409, 'not while a piece is missing'); assert.equal((await go('PUT', `/${c.id}/big/${f.fileId}/part?n=9`, { raw: Buffer.alloc(4), h: { 'x-size': '4' } })).s, 400);
   parts.push((await piece(2)).j); const d = await go('POST', `/${c.id}/big/${f.fileId}/done`, { body: { parts } }); assert.equal(d.s, 200); assert.equal(d.j.hasPlace, true); assert.equal((await go('POST', `/${c.id}/send`)).j.status, 'in_review');
+});
+test('other sites may show what is published, and nothing else', async () => {
+  const O = { origin: 'https://treesphere.example' }, p = (await http('GET', '/api/places', { h: O })); assert.equal(p.r.headers.get('access-control-allow-origin'), '*');
+  const v = (await http('GET', `/api/places/${p.j.places[0].id}`, { h: O })); assert.equal(v.r.headers.get('access-control-allow-origin'), '*');
+  const pre = await http('OPTIONS', '/media/model/00000000-0000-0000-0000-000000000000', { h: { ...O, 'access-control-request-method': 'GET', 'access-control-request-headers': 'range' } }); assert.equal(pre.s, 204); assert.equal(pre.r.headers.get('access-control-allow-headers'), 'range');
+  const c = await start(), own = await http('GET', `/api/captures/${c.id}`, { h: { ...c.h, ...O } }); assert.equal(own.s, 200); assert.equal(own.r.headers.get('access-control-allow-origin'), null);
+  for (const x of ['/api/captures', '/api/jobs/claim', '/api/devices']) assert.equal((await http('OPTIONS', x, { h: O })).r.headers.get('access-control-allow-origin'), null, x);
 });
 test('abuse: wrong types, oversized pieces, too many starts', async () => {
   const c = await start(); assert.equal((await put(c, 'virus.exe', Buffer.from('x'))).s, 400); assert.equal((await http('POST', `/api/captures/${c.id}/files`, { h: c.h, body: { name: 'a.mp4', size: 9e12 } })).s, 413);

@@ -39,13 +39,19 @@ async function body(request, max = 200000) {
   try { return t ? JSON.parse(t) : {}; } catch { return stop('The request was not valid JSON.'); }
 }
 
+const ANYWHERE = { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'content-length, content-range, accept-ranges, etag' };
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url), path = url.pathname;
     try {
       if (path.startsWith('/api/') || path.startsWith('/media/')) {
         await ensureSchema(env);
-        return secure(await api(request, env, ctx, url, path));
+        // Published places and their 3D may be shown inside other sites. Nothing else may be read by another site's page.
+        const open = /^\/media\/(file|model)\/|^\/api\/places(\/|$)/.test(path);
+        if (open && request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...ANYWHERE, 'access-control-allow-methods': 'GET, HEAD', 'access-control-allow-headers': 'range', 'access-control-max-age': '86400' } });
+        const res = secure(await api(request, env, ctx, url, path));
+        if (open) for (const [k, v] of Object.entries(ANYWHERE)) res.headers.set(k, v);
+        return res;
       }
       if (path === '/review') return Response.redirect(`${env.TAGS_URL}/#uploads`, 302); // checking moved to Tags
       const page = path === '/' ? '/index.html' : /^\/c\/[\w-]+$/.test(path) ? '/index.html' : /^\/place\/[\w-]+$/.test(path) ? '/place.html'
@@ -485,6 +491,11 @@ async function intake(request, env, url, rest) {
       id, await sha(t), str(b.title, 120), str(b.note, 1000), contact, CONSENT, now(), b.privatePlace ? 1 : 0, JSON.stringify(g || {}), JSON.stringify({ place: 'new', hint: { source: b.source || null, date } }), b.what || '', via, viaId, ref, now(), now());
     if (!r.meta.changes) return json({ ...sentView(env, await one(env, 'SELECT * FROM captures WHERE via_id = ? AND ref = ?', viaId, ref)), existing: true });
     return json({ id, status: 'uploading', questionsUrl: `${env.SITE_URL}/c/${id}#${t}` }, 201);
+  }
+  if (rest === 'changes' && method === 'GET') { // what became of the uploads this connection sent
+    const n = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 100));
+    const rows = await all(env, `SELECT * FROM captures WHERE via_id = ?1 AND submitted_at IS NOT NULL AND updated_at <= ?2 AND (updated_at > ?3 OR (updated_at = ?3 AND id > ?4)) ORDER BY updated_at, id LIMIT ?5`, viaId, now() - 2000, Number(url.searchParams.get('t')) || 0, str(url.searchParams.get('id'), 40), n);
+    return json({ more: rows.length === n, sent: rows.map((c) => ({ ...sentView(env, c), updatedAt: c.updated_at })) });
   }
   m = rest.match(/^([\w-]{36})(?:\/(link|file|send|big)(?:\/([\w-]{36})\/(part|done))?)?$/) || stop('Not found.', 404);
   const c = (await one(env, 'SELECT * FROM captures WHERE id = ? AND via_id = ?', m[1], viaId)) || stop('There is no such upload from this connection.', 404);

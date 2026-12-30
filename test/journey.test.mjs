@@ -22,7 +22,7 @@ test('photo with GPS: no questions, one check, on the map without its GPS; secon
   const v = (await send(c, { title: 'Chautari' })).j; assert.equal(v.status, 'in_review'); assert.equal(v.localGov.name, 'Bidur');
   assert.equal((await http('GET', '/api/places')).j.places.length, 0);
   assert.equal((await http('GET', `/media/file/${v.files[0].id}`)).s, 404, 'private before approval');
-  assert.equal((await http('GET', '/api/review/queue')).s, 401); assert.equal((await decide(c.id, 'reject')).s, 400);
+  for (const h of [{}, { authorization: 'Bearer rk' }, { 'x-reviewer': 'ram@example.org' }]) assert.equal((await http('GET', '/api/review/queue', { h })).s, 404, 'no way in from the web'); assert.equal((await decide(c.id, 'reject')).s, 400);
   assert.equal((await decide(c.id, 'approve')).j.status, 'published'); assert.equal((await decide(c.id, 'approve')).s, 409);
   const pl = (await http('GET', '/api/places')).j.places; assert.equal(pl.length, 1); assert.equal(pl[0].name, 'Chautari');
   const pic = await fetch(`${S.base}/media/file/${v.files[0].id}`), bytes = Buffer.from(await pic.arrayBuffer()); assert.equal(pic.status, 200); assert.equal(bytes.includes('Apple'), false);
@@ -103,5 +103,5 @@ test('abuse: wrong types, oversized pieces, too many starts', async () => {
   const f = (await http('POST', `/api/captures/${c.id}/files`, { h: c.h, body: { name: 'a.jpg', size: 100 } })).j; assert.equal((await http('PUT', `/api/captures/${c.id}/files/${f.id}/part?n=2`, { h: c.h, raw: Buffer.alloc(10) })).s, 400);
   const p = (await http('PUT', `/api/captures/${c.id}/files/${f.id}/part?n=1`, { h: c.h, raw: Buffer.alloc(5000) })).j; assert.equal((await http('POST', `/api/captures/${c.id}/files/${f.id}/complete`, { h: c.h, body: { parts: [p] } })).s, 400, 'size must match');
   let s; for (let i = 0; i < 32; i++) s = (await http('POST', '/api/captures')).s; assert.equal(s, 429);
-  for (const x of ['/', '/connect', '/review', '/place/00000000-0000-0000-0000-000000000000', '/js/app.js']) assert.equal((await fetch(S.base + x)).status, 200, x);
+  for (const x of ['/', '/connect', '/place/00000000-0000-0000-0000-000000000000', '/js/app.js']) assert.equal((await fetch(S.base + x)).status, 200, x);
 });

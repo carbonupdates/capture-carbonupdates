@@ -2,7 +2,7 @@
 
 Anyone drops recordings of a real place: phone, drone, LiDAR, fixed camera or sensor. Capture labels them
 (place, one of Nepal's 753 local governments, date, device), asks the sender only when something is unclear,
-lets a person check them, turns them into 3D, and keeps every date of the same place together.
+has a person check them (on tags.carbonupdates.com), turns them into 3D, and keeps every date of the same place together.
 
 **Status: test copy, not connected to Action or World yet.**
 
@@ -23,8 +23,8 @@ on one line of time; they are not merged into one model. Models from different d
 ## Try it
 ```
 npm install
-cp .dev.vars.example .dev.vars        # choose the two keys
-npm run dev                           # http://localhost:8787, reviewers: /review
+cp .dev.vars.example .dev.vars        # choose the helper key
+npm run dev                           # http://localhost:8787
 npm test
 ```
 Processing, in a second terminal:
@@ -45,20 +45,21 @@ made offline are not queued: send them once there is internet. Uploads need the 
 the `SHELL` list of `public/sw.js`, raise the number in `CACHE`.
 
 ## Connecting the other sites
-- **Action** (approvals): bind this database (`capture-carbonupdates`) as a second D1, or call `/api/review/*` with `REVIEW_KEY`.
-  Capture never gets access to Action's own database.
+- **Tags** (checking uploads): calls the `Review` entrypoint through a service binding. It has no web address and no key;
+  Tags signs people in and sends their email, which is what the record shows. `/review` here only forwards to Tags.
+- **Action** (official verification and funding): not connected yet.
 - **World**: read `/api/feed.geojson` (published places) and `/api/places/<id>` (every date with its 3D, stills and readings).
 
 ## Deploys
 Through Cloudflare Workers Builds, like World: the Worker `capture-carbonupdates` is connected to this repository, and every
 push to `main` deploys. The database (D1) and bucket (R2) exist already; the tables are created on first use, so there is no
-migration to run. `REVIEW_KEY` and `PROCESSOR_KEY` are set once in the dashboard: Worker, Settings, Variables and Secrets, type Secret.
-Until they are set, uploads work but `/review` and the processing helper stay locked.
+migration to run. `PROCESSOR_KEY` is set once in the dashboard: Worker, Settings, Variables and Secrets, type Secret.
+Until it is set, uploads work but the processing helper stays locked. `REVIEW_KEY` is no longer used.
 While `TEST_COPY` is on in `wrangler.jsonc`, search engines are told to stay away.
 Before launch: have the consent text and Nepali wording read, and decide how long original videos are kept.
 
 ## Privacy
 Originals are never public. Published photos lose GPS, phone model and thumbnails. Videos are never published, only the 3D or stills
-made from them. Contact details stay with reviewers. A sender can delete everything with their link.
+made from them. Contact details are shown only to the owner. A sender can delete everything with their link.
 
 `scripts/build-geo.mjs` rebuilds the boundaries from the World repository (OCHA COD-AB Nepal, Survey Department).

@@ -46,8 +46,9 @@ export default {
         await ensureSchema(env);
         return secure(await api(request, env, ctx, url, path));
       }
+      if (path === '/review') return Response.redirect(`${env.TAGS_URL}/#uploads`, 302); // checking moved to Tags
       const page = path === '/' ? '/index.html' : /^\/c\/[\w-]+$/.test(path) ? '/index.html' : /^\/place\/[\w-]+$/.test(path) ? '/place.html'
-        : path === '/connect' ? '/connect.html' : path === '/review' ? '/review.html' : path;
+        : path === '/connect' ? '/connect.html' : path;
       const res = secure(await env.ASSETS.fetch(new Request(new URL(page, url), request)), page.endsWith('.html'));
       if (env.TEST_COPY) res.headers.set('x-robots-tag', 'noindex, nofollow');
       return res;
@@ -111,10 +112,6 @@ async function api(request, env, ctx, url, path) {
   if ((m = path.match(/^\/api\/places\/([\w-]{36})$/)) && method === 'GET') return placeView(env, m[1]);
   if ((m = path.match(/^\/media\/(file|model)\/([\w-]{36})$/)) && ['GET', 'HEAD'].includes(method)) return publicMedia(request, env, m[1], m[2]);
   if ((m = path.match(/^\/api\/captures\/([\w-]{36})(?:\/(.*))?$/))) return owner(request, env, m[1], m[2] || '');
-  if (path.startsWith('/api/review/')) {
-    if (!(await hasKey(request, env.REVIEW_KEY))) stop('Reviewer key needed.', 401);
-    return review(request, env, url, path.slice(12));
-  }
   if (path.startsWith('/api/jobs/')) {
     if (!(await hasKey(request, env.PROCESSOR_KEY))) stop('Helper key needed.', 401);
     return jobs(request, env, url, path.slice(10));
@@ -348,8 +345,8 @@ async function feedFrame(request, env) {
   return json({ saved: 1, note: 'Stills appear after a person has checked them.' });
 }
 
-// ── Review (Action calls these, or the /review page) ─────────────────────────
-async function review(request, env, url, rest, by = '') {
+// ── Review (only through the Review door above) ─────────────────────────────
+async function review(request, env, url, rest, by) {
   const method = request.method; let m;
   if (rest === 'queue' && method === 'GET') {
     const rows = await all(env, `SELECT c.*, d.owner, d.last_seen,
@@ -380,15 +377,6 @@ async function review(request, env, url, rest, by = '') {
       nearby: c.lat == null ? [] : pl.map((p) => ({ id: p.id, name: p.name, metres: Math.round(metres(p, c)) })).filter((p) => p.metres < 300).sort((a, b) => a.metres - b.metres).slice(0, 8) });
   }
   if ((m = rest.match(/^captures\/([\w-]{36})$/)) && method === 'POST') return decide(request, env, m[1], by);
-  if ((m = rest.match(/^file\/([\w-]{36})$/)) && method === 'GET') {
-    const f = (await one(env, 'SELECT * FROM files WHERE id = ?', m[1])) || stop('Not found.', 404);
-    return stream(request, env, f.key, f.name, true);
-  }
-  if ((m = rest.match(/^model\/([\w-]{36})$/)) && method === 'GET') {
-    const j = await one(env, `SELECT * FROM jobs WHERE id = ? AND status = 'done'`, m[1]);
-    if (!j?.output_key) stop('Not found.', 404);
-    return stream(request, env, j.output_key, 'model.ply', true);
-  }
   return stop('Not found.', 404);
 }
 const WHAT = ['place', 'tree'];
@@ -397,7 +385,7 @@ const adminOut = (c) => ({ id: c.id, status: c.status, what: c.what || '', publi
   reviewNote: c.review_note, submittedAt: c.submitted_at, updatedAt: c.updated_at, fileCount: c.files, bytes: c.bytes, held: c.held, readingCount: c.readings });
 async function decide(request, env, id, by) {
   const b = await body(request), c = (await one(env, 'SELECT * FROM captures WHERE id = ?', id)) || stop('Not found.', 404);
-  const who = by || str(b.reviewer, 80) || stop('Give your name, so the record shows who decided.'), ts = now();
+  const who = by || stop('The record must show who decided.'), ts = now();
   const set = async (status, extra = '') => { await run(env, 'UPDATE captures SET status = ?, reviewer = ?, review_note = ?, updated_at = ? WHERE id = ?', status, who, str(b.note, 500), ts, id); await log(env, id, who, `${b.action}${extra}`, b.note); };
   const need = (...s) => s.includes(c.status) || stop(`This capture is now "${c.status.replace('_', ' ')}", so that is no longer possible. Reload the list.`, 409);
   if (b.what != null && !WHAT.includes(b.what)) stop('Choose what this shows.');

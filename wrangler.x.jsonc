@@ -1,0 +1,26 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "capture-carbonupdates",
+  // Same Cloudflare account as action. and world. (holds the carbonupdates.com zone).
+  "account_id": "8beda5ffb497e9b6ed78c19a277bbb06",
+  "main": "src/index.js",
+  "compatibility_date": "2026-09-01",
+  "observability": { "enabled": true },
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "run_worker_first": true
+  },
+  // Its own database and bucket: this site is open to everyone, so it must not be able
+  // to reach Action's partner, payment or admin tables. Tags keeps its own tables (tg_) in this database.
+  "d1_databases": [{ "binding": "DB", "database_name": "capture-carbonupdates", "database_id": "2dd94443-e757-441b-bdfc-8c5d92170318" }],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "capture-carbonupdates" }],
+  // TEST_COPY keeps search engines away. Set it to "" when you launch.
+  "vars": { "PROCESSOR_KEY":"pk", "SITE_URL": "https://capture.carbonupdates.com", "TEST_COPY": "1", "TAGS_URL": "https://tags.carbonupdates.com" },
+  "keep_vars": true,
+  "triggers": { "crons": ["30 20 * * *"] },
+  // Secret, set in the dashboard: PROCESSOR_KEY. Uploads are checked on tags.carbonupdates.com, through the Review entrypoint.
+  "routes": [{ "pattern": "capture.carbonupdates.com", "custom_domain": true }],
+  "workers_dev": false
+}

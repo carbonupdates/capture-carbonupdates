@@ -166,12 +166,15 @@ async function owner(request, env, id, rest) {
   if (rest === 'answer' && method === 'POST') return answer(request, env, c);
   return stop('Not found.', 404);
 }
-async function putPart(request, env, key, uploadId, size) {
-  const n = Number(new URL(request.url).searchParams.get('n')), len = Number(request.headers.get('content-length') || 0);
+async function putPart(request, env, key, uploadId, size, given) { // given: the length, when a private door carried the piece here
+  const n = Number(new URL(request.url).searchParams.get('n')), len = given ?? Number(request.headers.get('content-length') || 0);
   if (!uploadId) stop('This upload is already finished.', 409);
   if (!(n >= 1 && n <= Math.ceil(size / PART))) stop('Unexpected piece of the file.');
   if (!len || len > PART) stop('That piece is too large.', 413);
-  const p = await env.FILES.resumeMultipartUpload(key, uploadId).uploadPart(n, request.body);
+  const up = env.FILES.resumeMultipartUpload(key, uploadId);
+  if (given == null) { const p = await up.uploadPart(n, request.body); return { partNumber: p.partNumber, etag: p.etag }; }
+  const { readable, writable } = new FixedLengthStream(len);
+  const [p] = await Promise.all([up.uploadPart(n, readable), request.body.pipeTo(writable)]).catch(() => stop('That piece did not arrive completely. Send it again.'));
   return { partNumber: p.partNumber, etag: p.etag };
 }
 const partsOf = (list) => (Array.isArray(list) ? list : []).map((p) => ({ partNumber: Number(p.partNumber), etag: String(p.etag) }));
@@ -483,14 +486,26 @@ async function intake(request, env, url, rest) {
     if (!r.meta.changes) return json({ ...sentView(env, await one(env, 'SELECT * FROM captures WHERE via_id = ? AND ref = ?', viaId, ref)), existing: true });
     return json({ id, status: 'uploading', questionsUrl: `${env.SITE_URL}/c/${id}#${t}` }, 201);
   }
-  m = rest.match(/^([\w-]{36})(?:\/(link|file|send))?$/) || stop('Not found.', 404);
+  m = rest.match(/^([\w-]{36})(?:\/(link|file|send|big)(?:\/([\w-]{36})\/(part|done))?)?$/) || stop('Not found.', 404);
   const c = (await one(env, 'SELECT * FROM captures WHERE id = ? AND via_id = ?', m[1], viaId)) || stop('There is no such upload from this connection.', 404);
   if (!m[2] && method === 'GET') return json({ ...sentView(env, c), files: await all(env, `SELECT name, size, kind FROM files WHERE capture_id = ? AND status <> 'uploading' ORDER BY created_at LIMIT 200`, c.id) });
   if (c.status !== 'uploading') stop('This upload is already sent. Start a new one to add more.', 409);
   if (m[2] === 'link' && method === 'POST') { const b = await body(request); try { const f = await open(b.url, str(b.name, 170), env.DEV === '1'), had = await one(env, `SELECT id, name FROM files WHERE capture_id = ? AND name = ? AND size = ? AND status = 'ok'`, c.id, f.name, f.size); if (had) { await f.body.cancel().catch(() => {}); return json(had); } return json(await keep(env, c, f), 201); } catch (e) { if (e instanceof Refused) stop(e.message); throw e; } }
   if (m[2] === 'file' && method === 'PUT') return json(await keep(env, c, { name: str(url.searchParams.get('name'), 170), size: Number(request.headers.get('x-size')), body: request.body }), 201);
+  if (m[2] === 'big' && !m[3] && method === 'POST') { // a large file, in pieces
+    const b = await body(request), f = { id: uid(), name: str(b.name, 170), size: Number(b.size) }, e = await fits(env, c, f.name, f.size); f.key = `raw/${c.id}/${f.id}.${e}`;
+    const up = await env.FILES.createMultipartUpload(f.key);
+    await run(env, 'INSERT INTO files (id, capture_id, key, upload_id, name, size, created_at) VALUES (?,?,?,?,?,?,?)', f.id, c.id, f.key, up.uploadId, f.name, f.size, now());
+    return json({ fileId: f.id, partSize: PART, parts: Math.ceil(f.size / PART) }, 201);
+  }
+  if (m[2] === 'big' && m[3]) {
+    const f = (await one(env, 'SELECT * FROM files WHERE id = ? AND capture_id = ?', m[3], c.id)) || stop('That file is not part of this upload.', 404);
+    if (m[4] === 'part' && method === 'PUT') return json(await putPart(request, env, f.key, f.upload_id, f.size, Number(request.headers.get('x-size')) || 0));
+    if (m[4] === 'done' && method === 'POST') return json(await finishFile(env, f, (await body(request)).parts));
+  }
   if (m[2] === 'send' && method === 'POST') {
-    const f = await one(env, `SELECT COUNT(*) n FROM files WHERE capture_id = ? AND status = 'ok'`, c.id);
+    const f = await one(env, `SELECT SUM(status = 'ok') n, SUM(status = 'uploading') open FROM files WHERE capture_id = ?`, c.id);
+    if (f.open) stop('Some files have not arrived completely. Finish them first.', 409);
     if (!f.n) stop('Add at least one file first.');
     const won = await run(env, `UPDATE captures SET status = 'needs_info', submitted_at = ?, updated_at = ? WHERE id = ? AND status = 'uploading'`, now(), now(), c.id);
     if (!won.meta.changes) stop('This upload is already sent.', 409);
@@ -507,15 +522,20 @@ async function intake(request, env, url, rest) {
 }
 const PER_HOUR_VIA = 200; // new uploads per connection per hour
 const sentView = (env, c) => ({ id: c.id, ref: c.ref || null, status: c.status, questions: c.status === 'needs_info' ? parse(c.issues, []).map((i) => i.id) : [], reason: ['rejected', 'failed'].includes(c.status) ? c.review_note : '', page: c.status === 'published' ? `${env.SITE_URL}/place/${c.place_id}` : null });
+/** The rules every incoming file must pass. Returns its ending. */
+async function fits(env, c, name, size) {
+  const e = M.extOf(name);
+  if (!M.ALLOWED.includes(e)) stop(`${name || 'That file'}: this type can't be used. Send photos, videos, .las/.laz/.ply scans, or .csv/.json readings, with the right ending in the name.`);
+  if (!(Number.isInteger(size) && size > 0)) stop(`${name} is empty, or its size is missing.`);
+  if (size > MAX_FILE) stop(`${name}: files can be up to 4 GB.`, 413);
+  if (M.SENSOR.includes(e) && size > MAX_TABLE) stop(`${name}: reading tables can be up to 5 MB.`, 413);
+  const s = await one(env, 'SELECT COUNT(*) n, COALESCE(SUM(size),0) s FROM files WHERE capture_id = ?', c.id);
+  if (s.n >= MAX_FILES || s.s + size > MAX_CAPTURE) stop('One upload can hold 1,500 files or 12 GB. Split it into two.', 413);
+  return e;
+}
 /** Stores one whole file and reads what it says about itself. */
 async function keep(env, c, { name, size, body: stream }) {
-  const e = M.extOf(name);
-  const refuse = async (m, s) => { await stream?.cancel().catch(() => {}); stop(m, s); };
-  if (!M.ALLOWED.includes(e)) await refuse(`${name || 'That file'}: this type can't be used. Send photos, videos, .las/.laz/.ply scans, or .csv/.json readings, with the right ending in the name.`);
-  if (!(size > 0) || !stream) await refuse(`${name} is empty.`);
-  if (size > MAX_FILE || (M.SENSOR.includes(e) && size > MAX_TABLE)) await refuse(`${name} is too big.`, 413);
-  const s = await one(env, 'SELECT COUNT(*) n, COALESCE(SUM(size),0) s FROM files WHERE capture_id = ?', c.id);
-  if (s.n >= MAX_FILES || s.s + size > MAX_CAPTURE) await refuse('One upload can hold 1,500 files or 12 GB. Split it into two.', 413);
+  const e = await fits(env, c, name, stream ? size : 0).catch(async (x) => { await stream?.cancel().catch(() => {}); throw x; });
   const f = { id: uid(), capture_id: c.id, name, size, upload_id: null }; f.key = `raw/${c.id}/${f.id}.${e}`;
   await run(env, 'INSERT INTO files (id, capture_id, key, name, size, created_at) VALUES (?,?,?,?,?,?)', f.id, c.id, f.key, name, size, now());
   try {

@@ -1,6 +1,6 @@
 // Fetches a file that another platform points to. Only ordinary public https addresses, never our own sites or a private network.
 import { ALLOWED, extOf } from './meta.js';
-const MAX_LINK = 2 * 1024 ** 3, NO_LENGTH = 25 * 1024 * 1024, HOPS = 6;
+const MAX_LINK = 4 * 1024 ** 3, NO_LENGTH = 25 * 1024 * 1024, HOPS = 6;
 const BY_TYPE = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/3gpp': '3gp', 'video/webm': 'webm', 'text/csv': 'csv' };
 class Refused extends Error {}
 const no = (m) => { throw new Refused(m); };
@@ -49,7 +49,7 @@ export async function open(link, wanted, dev) {
   if (!ALLOWED.includes(extOf(name)) && BY_TYPE[type]) name += `.${BY_TYPE[type]}`;
   if (!ALLOWED.includes(extOf(name))) await bad(`${name}: this type can't be used. Send photos, videos, .las/.laz/.ply scans, or .csv/.json readings.`);
   const len = Number(r.headers.get('content-length'));
-  if (len > MAX_LINK) await bad(`${name}: files from a link can be up to 2 GB.`);
+  if (len > MAX_LINK) await bad(`${name}: files from a link can be up to 4 GB.`);
   if (len > 0) return { name, size: len, body: r.body };
   const parts = []; let n = 0; // the other side did not say how big it is, so only a small file is accepted
   for await (const c of r.body) { n += c.length; if (n > NO_LENGTH) no(`${name}: the link does not say how big the file is. Send the file itself instead.`); parts.push(c); }

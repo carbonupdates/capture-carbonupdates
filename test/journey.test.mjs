@@ -134,6 +134,14 @@ test('a file is fetched from a link, and what the platform says fills only the g
     const s = (await go('POST', `/${c.id}/send`)).j; assert.equal(s.status, 'in_review'); const d = (await http('GET', `/desk/captures/${c.id}`, { h: R })).j; assert.equal(d.files.length, 1); assert.equal(new Date(d.takenAt).getUTCFullYear(), 2026, 'the date in the file wins'); assert.equal(d.lat, 27.96);
   } finally { host.close(); }
 });
+test('another platform sends a large file in pieces', async () => {
+  const go = (m, p, x = {}) => http(m, `/desk/intake${p}`, { ...x, h: { ...V, ...x.h } }), c = (await go('POST', '', { body: { via: 'P', consent: true } })).j;
+  const data = photo({ lat: 27.97, lng: 85.15, date: '2026:12:04 10:00:00', pad: 11 * 1024 * 1024 }), f = (await go('POST', `/${c.id}/big`, { body: { name: 'big.jpg', size: data.length } })).j; assert.equal(f.parts, 2);
+  for (const b of [{ name: 'a.exe', size: 5 }, { name: 'a.mp4' }]) assert.equal((await go('POST', `/${c.id}/big`, { body: b })).s, 400); assert.equal((await go('POST', `/${c.id}/big`, { body: { name: 'a.mp4', size: 5 * 1024 ** 3 } })).s, 413);
+  const piece = (n) => { const d = data.subarray((n - 1) * f.partSize, n * f.partSize); return go('PUT', `/${c.id}/big/${f.fileId}/part?n=${n}`, { raw: d, h: { 'x-size': String(d.length) } }); };
+  const parts = [(await piece(1)).j]; assert.equal((await go('POST', `/${c.id}/send`)).s, 409, 'not while a piece is missing'); assert.equal((await go('PUT', `/${c.id}/big/${f.fileId}/part?n=9`, { raw: Buffer.alloc(4), h: { 'x-size': '4' } })).s, 400);
+  parts.push((await piece(2)).j); const d = await go('POST', `/${c.id}/big/${f.fileId}/done`, { body: { parts } }); assert.equal(d.s, 200); assert.equal(d.j.hasPlace, true); assert.equal((await go('POST', `/${c.id}/send`)).j.status, 'in_review');
+});
 test('abuse: wrong types, oversized pieces, too many starts', async () => {
   const c = await start(); assert.equal((await put(c, 'virus.exe', Buffer.from('x'))).s, 400); assert.equal((await http('POST', `/api/captures/${c.id}/files`, { h: c.h, body: { name: 'a.mp4', size: 9e12 } })).s, 413);
   const f = (await http('POST', `/api/captures/${c.id}/files`, { h: c.h, body: { name: 'a.jpg', size: 100 } })).j; assert.equal((await http('PUT', `/api/captures/${c.id}/files/${f.id}/part?n=2`, { h: c.h, raw: Buffer.alloc(10) })).s, 400);

@@ -1,5 +1,5 @@
 // Lets the installed app open without a connection. Pages and code only: uploads, reviews and media always go to the network.
-const CACHE = 'capture-3';
+const CACHE = 'capture-4';
 const SHELL = ['/', '/css/app.css', '/js/app.js', '/js/common.js', '/js/words.js', '/js/scene.js', '/js/install.js', '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css', '/manifest.webmanifest', '/icons/icon-192.png',
   ...['latin', 'devanagari'].flatMap((s) => [400, 600, 800].map((w) => `/vendor/fonts/mukta-${s}-${w}.woff2`))];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));

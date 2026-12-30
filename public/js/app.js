@@ -142,10 +142,11 @@ $('contact').value = store.get('contact') || '';
 let sending = false;
 $('send').onclick = async () => {
   $('send-err').textContent = '';
+  if (!$('what').value) { $('send-err').textContent = t('Choose what you filmed.'); $('what').focus(); return; }
   for (const i of items.filter((x) => x.state === 'bad' && x.id)) await remove(i);
   sending = true; draw();
   try {
-    const v = await call(`/api/captures/${cap.id}/submit`, { method: 'POST', headers: auth(), body: { title: $('title').value, note: subject ? `Subject: ${subject}` : '', contact: $('contact').value, consent: $('consent').checked, privatePlace: $('private').checked, position: null } });
+    const v = await call(`/api/captures/${cap.id}/submit`, { method: 'POST', headers: auth(), body: { what: $('what').value, title: $('title').value, note: subject ? `Subject: ${subject}` : '', contact: $('contact').value, consent: $('consent').checked, privatePlace: $('private').checked, position: null } });
     store.set('contact', $('contact').value); store.set(`cap:${cap.id}`, cap.token);
     history.replaceState(null, '', `/c/${cap.id}#${cap.token}`);
     render(v);

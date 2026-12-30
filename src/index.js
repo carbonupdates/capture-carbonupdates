@@ -220,12 +220,13 @@ async function submit(request, env, c) {
   const b = await body(request);
   if (b.consent !== true) stop('Tick the permission box to send this.');
   const contact = checkContact(b.contact);
+  if (b.what && !WHAT.includes(b.what)) stop('Choose what you filmed.');
   const files = await all(env, 'SELECT id, status FROM files WHERE capture_id = ?', c.id);
   if (!files.some((f) => f.status === 'ok')) stop('Add at least one file first.');
   if (files.some((f) => f.status === 'uploading')) stop('Some files are still uploading.', 409);
   const g = pos(b.position);
-  await run(env, `UPDATE captures SET title = ?, note = ?, contact = ?, consent_version = ?, consent_at = ?, private_place = ?, given = ?, submitted_at = ?, updated_at = ? WHERE id = ?`,
-    str(b.title, 120), str(b.note, 1000), contact, CONSENT, now(), b.privatePlace ? 1 : 0, JSON.stringify(g ? { ...g, live: !!b.position.live } : {}), now(), now(), c.id);
+  await run(env, `UPDATE captures SET title = ?, note = ?, contact = ?, consent_version = ?, consent_at = ?, private_place = ?, given = ?, what = ?, submitted_at = ?, updated_at = ? WHERE id = ?`,
+    str(b.title, 120), str(b.note, 1000), contact, CONSENT, now(), b.privatePlace ? 1 : 0, JSON.stringify(g ? { ...g, live: !!b.position.live } : {}), b.what || '', now(), now(), c.id); // the sender's word decides who checks it; the reviewer can correct it
   await log(env, c.id, 'sender', 'sent');
   return json(await relabel(env, c.id));
 }

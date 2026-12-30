@@ -41,6 +41,7 @@ test('photo with GPS: no questions, one check, on the map without its GPS; secon
 test('reviewing: only through the private door, under the signed-in name, and a file only with its own capture', async () => {
   assert.deepEqual((await http('GET', '/desk/ping')).j, { ok: true });
   const c = await start(); await put(c, 'IMG_9.jpg', photo({ lat: 27.95, lng: 85.2, date: '2026:12:05 10:00:00' })); const v = (await send(c, { title: 'Pipal' })).j; assert.ok(v.files, JSON.stringify(v));
+  const w = await start(); await put(w, 'IMG_7.jpg', photo({ lat: 27.97, lng: 85.22, date: '2026:12:05 10:00:00' })); assert.equal((await send(w, { what: 'castle' })).s, 400); await send(w, { title: 'Sent as a tree', what: 'tree' }); assert.equal((await http('GET', `/desk/captures/${w.id}/brief`)).j.what, 'tree');
   const d = await start(); await put(d, 'IMG_8.jpg', photo({ lat: 27.96, lng: 85.21, date: '2026:12:05 10:00:00' })); await send(d, { title: 'Other' });
   assert.equal((await http('GET', `/desk/captures/${c.id}/file/${v.files[0].id}`)).s, 200); assert.equal((await http('GET', `/desk/captures/${d.id}/file/${v.files[0].id}`)).s, 404);
   const part = await fetch(`${S.base}/desk/captures/${c.id}/file/${v.files[0].id}`, { headers: { range: 'bytes=0-9' } }); assert.equal(part.status, 206); assert.equal((await part.arrayBuffer()).byteLength, 10);

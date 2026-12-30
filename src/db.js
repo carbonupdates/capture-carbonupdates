@@ -52,8 +52,10 @@ let ready = null;
 async function build(env) {
   await env.DB.batch(SQL.map((s) => env.DB.prepare(s)));
   const have = (await env.DB.prepare(`SELECT name FROM pragma_table_info('captures')`).all()).results.map((c) => c.name);
-  // What the reviewer says it shows: place or tree. Empty until someone has decided.
-  if (!have.includes('what')) await env.DB.prepare(`ALTER TABLE captures ADD COLUMN what TEXT NOT NULL DEFAULT ''`).run().catch((e) => { if (!/duplicate column/i.test(e.message)) throw e; });
+  for (const c of ['what', // what it shows: place or tree. Empty until someone has said.
+    'via', 'via_id', 'ref']) // for uploads another platform sent: its name, its connection in Tags, and its own number for this upload
+    if (!have.includes(c)) await env.DB.prepare(`ALTER TABLE captures ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`).run().catch((e) => { if (!/duplicate column/i.test(e.message)) throw e; });
+  await env.DB.batch([`CREATE UNIQUE INDEX IF NOT EXISTS captures_ref ON captures (via_id, ref) WHERE ref <> ''`, `CREATE INDEX IF NOT EXISTS captures_via ON captures (via_id, created_at) WHERE via_id <> ''`, `CREATE INDEX IF NOT EXISTS captures_out ON captures (updated_at, id) WHERE published_at IS NOT NULL`].map((s) => env.DB.prepare(s)));
 }
 export const ensureSchema = (env) => (ready ||= build(env).catch((e) => { ready = null; throw e; }));
 export const parse = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };

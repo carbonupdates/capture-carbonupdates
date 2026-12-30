@@ -21,7 +21,7 @@ export function photo({ lat, lng, date, make = 'Apple', orientation = 1, pad = 0
 }
 export async function server(port) {
   const dir = mkdtempSync(join(tmpdir(), 'cap-')), cfg = 'wrangler.test.jsonc'; // the real settings plus a test key
-  writeFileSync(cfg, readFileSync('wrangler.jsonc', 'utf8').replace('"vars": {', '"vars": { "PROCESSOR_KEY": "pk",'));
+  writeFileSync(cfg, readFileSync('wrangler.jsonc', 'utf8').replace('"vars": {', '"vars": { "PROCESSOR_KEY": "pk", "DEV": "1",'));
   const p = spawn('node_modules/.bin/wrangler', ['dev', '-c', 'test/desk/wrangler.jsonc', '-c', cfg, '--port', String(port), '--ip', '127.0.0.1', '--persist-to', dir, '--show-interactive-dev-session=false'], { env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' }, detached: true });
   let out = ''; p.stdout.on('data', (x) => { out += x; }); p.stderr.on('data', (x) => { out += x; });
   const base = `http://127.0.0.1:${port}`;

@@ -51,3 +51,11 @@ test('what each drop becomes', () => {
   assert.deepEqual(L.recipes([...f('video', 'phone'), ...f('lidar', 'lidar'), ...f('video', 'cctv'), ...f('table', 'sensor')]), ['splat', 'pointcloud', 'frames']);
   assert.deepEqual(L.recipes(f('image', 'phone', 29)), []); assert.deepEqual(L.recipes(f('image', 'drone', 30)), ['splat']);
 });
+
+test('links: only public https addresses are fetched, and Drive sharing links become the file', async () => {
+  const { direct, allowedUrl } = await import('../src/fetchin.js');
+  for (const u of ['http://example.org/a.jpg', 'https://127.0.0.1/a.jpg', 'https://10.0.0.1/a.jpg', 'https://[::1]/a.jpg', 'https://localhost/a.jpg', 'https://db.internal/a.jpg', 'https://a:b@example.org/a.jpg', 'https://example.org:8443/a.jpg', 'https://action.carbonupdates.com/x.jpg', 'https://2130706433/a.jpg', 'https://0x7f.1/a.jpg', 'file:///etc/passwd']) assert.throws(() => allowedUrl(direct(u)), undefined, u);
+  assert.equal(allowedUrl(direct('https://example.org/a.jpg')).href, 'https://example.org/a.jpg');
+  for (const u of ['https://drive.google.com/file/d/1AbCdEfGhIjKlMn/view?usp=sharing', 'https://drive.google.com/open?id=1AbCdEfGhIjKlMn', 'https://drive.google.com/uc?export=download&id=1AbCdEfGhIjKlMn']) { const d = allowedUrl(direct(u)); assert.equal(d.hostname, 'drive.usercontent.google.com'); assert.equal(d.searchParams.get('id'), '1AbCdEfGhIjKlMn'); }
+  assert.throws(() => direct('https://drive.google.com/drive/folders/1AbCdEfGhIjKlMn'), /folder/);
+});

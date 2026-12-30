@@ -1,6 +1,7 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { ensureSchema, parse } from './db.js';
 import * as M from './meta.js';
+import { open, Refused } from './fetchin.js';
 import { label, localGov, unitById, metres, recipes, MIN_PHOTOS } from './label.js';
 
 const PART = 10 * 1024 * 1024;               // upload piece size (must stay equal for all but the last piece)
@@ -231,9 +232,13 @@ async function submit(request, env, c) {
   return json(await relabel(env, c.id));
 }
 async function answer(request, env, c) {
+  return json(await settleAnswer(env, c, await body(request), 'sender'));
+}
+/** One answer to one open question, from the sender or from someone checking uploads. */
+async function settleAnswer(env, c, b, by) {
   if (c.status !== 'needs_info') stop('There is nothing left to answer.', 409);
-  const b = await body(request), a = parse(c.answers, {}), open = parse(c.issues, []);
-  const issue = open.find((i) => i.id === b.id) || stop('That question is already answered.', 409);
+  const a = parse(c.answers, {}), asked = parse(c.issues, []);
+  const issue = asked.find((i) => i.id === b.id) || stop('That question is already answered.', 409);
   const v = b.value;
   if (issue.id === 'location' || (issue.id === 'outside' && v !== 'yes') || (issue.id === 'conflict' && pos(v))) {
     a.location = pos(v) || stop('Tap the map to place the pin.');
@@ -242,8 +247,8 @@ async function answer(request, env, c) {
   else if (issue.options?.some((o) => (o.id || o) === v)) a[issue.id] = v;
   else stop('Choose one of the answers.');
   await run(env, 'UPDATE captures SET answers = ? WHERE id = ?', JSON.stringify(a), c.id);
-  await log(env, c.id, 'sender', `answered ${issue.id}`, typeof v === 'string' ? v : JSON.stringify(v));
-  return json(await relabel(env, c.id));
+  await log(env, c.id, by, `answered ${issue.id}`, typeof v === 'string' ? v : JSON.stringify(v));
+  return relabel(env, c.id);
 }
 /** Recomputes the labels. Stops at needs_info while a question is open; otherwise goes to review. */
 async function relabel(env, id) {
@@ -349,6 +354,8 @@ async function feedFrame(request, env) {
 // ── Review (only through the Review door above) ─────────────────────────────
 async function review(request, env, url, rest, by) {
   const method = request.method; let m;
+  if (rest === 'intake' || rest.startsWith('intake/')) return intake(request, env, url, rest.slice(7));
+  if (rest === 'out' && method === 'GET') return json(await outgoing(env, url));
   if (rest === 'queue' && method === 'GET') {
     const rows = await all(env, `SELECT c.*, d.owner, d.last_seen,
       (SELECT COUNT(*) FROM files f WHERE f.capture_id = c.id AND f.status = 'ok') files, (SELECT COALESCE(SUM(size),0) FROM files f WHERE f.capture_id = c.id) bytes,
@@ -381,7 +388,7 @@ async function review(request, env, url, rest, by) {
   return stop('Not found.', 404);
 }
 const WHAT = ['place', 'tree'];
-const adminOut = (c) => ({ id: c.id, status: c.status, what: c.what || '', publishedAt: c.published_at, mode: c.mode, title: c.title, note: c.note, contact: c.contact, owner: c.owner, lastSeen: c.last_seen, lat: c.lat, lng: c.lng, locatedBy: c.located_by,
+const adminOut = (c) => ({ id: c.id, status: c.status, via: c.via || '', what: c.what || '', publishedAt: c.published_at, mode: c.mode, title: c.title, note: c.note, contact: c.contact, owner: c.owner, lastSeen: c.last_seen, lat: c.lat, lng: c.lng, locatedBy: c.located_by,
   localGov: c.lg_id ? unitById(c.lg_id) : null, takenAt: c.taken_at, takenBy: c.taken_by, sources: parse(c.sources, []), issues: parse(c.issues, []), placeId: c.place_id, privatePlace: !!c.private_place,
   reviewNote: c.review_note, submittedAt: c.submitted_at, updatedAt: c.updated_at, fileCount: c.files, bytes: c.bytes, held: c.held, readingCount: c.readings });
 async function decide(request, env, id, by) {
@@ -391,6 +398,9 @@ async function decide(request, env, id, by) {
   const need = (...s) => s.includes(c.status) || stop(`This capture is now "${c.status.replace('_', ' ')}", so that is no longer possible. Reload the list.`, 409);
   if (b.what != null && !WHAT.includes(b.what)) stop('Choose what this shows.');
   switch (b.action) {
+    case 'answer': // files from WhatsApp and similar often lose their place and date, and nobody is at the other end to ask
+      await settleAnswer(env, c, { id: b.question, value: b.value }, who);
+      break;
     case 'sort':
       if (!b.what) stop('Choose what this shows.');
       await run(env, 'UPDATE captures SET what = ?, updated_at = ? WHERE id = ?', b.what, ts, id);
@@ -450,6 +460,78 @@ async function decide(request, env, id, by) {
     default: stop('Unknown decision.');
   }
   return json(adminOut(await one(env, 'SELECT * FROM captures WHERE id = ?', id)));
+}
+
+// ── Other platforms (only through the Review door; Tags holds their keys) ───
+const DEVICES = ['phone', 'drone', 'cctv'];
+async function intake(request, env, url, rest) {
+  const method = request.method, viaId = str(request.headers.get('x-via-id'), 60) || stop('Not found.', 404); let m;
+  if (!rest && method === 'POST') {
+    const b = await body(request), via = str(b.via, 80), ref = str(b.ref, 120), had = ref && (await one(env, 'SELECT * FROM captures WHERE via_id = ? AND ref = ?', viaId, ref));
+    if (had) return json({ ...sentView(env, had), existing: true });
+    if (b.consent !== true) stop('Send "consent": true once the person who made the recording has agreed.');
+    if (b.what && !WHAT.includes(b.what)) stop('"what" must be "place" or "tree".');
+    if (b.source && !DEVICES.includes(b.source)) stop('"source" must be "phone", "drone" or "cctv".');
+    const contact = b.contact ? checkContact(b.contact) : '', g = b.position == null ? null : pos({ lat: Number(b.position.lat), lng: Number(b.position.lng) }) || stop('"position" needs lat and lng as numbers.');
+    const date = b.takenAt == null || b.takenAt === '' ? null : M.parseTime(b.takenAt) || stop('"takenAt" must be a real date that is not in the future.');
+    const n = await one(env, 'SELECT COUNT(*) n FROM captures WHERE via_id = ? AND created_at > ?', viaId, now() - 3600e3);
+    if (n.n >= PER_HOUR_VIA) stop(`At most ${PER_HOUR_VIA} uploads an hour from one connection.`, 429);
+    const id = uid(), t = token();
+    // "place: new": the person checking decides whether it is a known place, so nobody needs to be asked.
+    const r = await run(env, `INSERT INTO captures (id, token_hash, title, note, contact, consent_version, consent_at, private_place, given, answers, what, via, via_id, ref, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+      id, await sha(t), str(b.title, 120), str(b.note, 1000), contact, CONSENT, now(), b.privatePlace ? 1 : 0, JSON.stringify(g || {}), JSON.stringify({ place: 'new', hint: { source: b.source || null, date } }), b.what || '', via, viaId, ref, now(), now());
+    if (!r.meta.changes) return json({ ...sentView(env, await one(env, 'SELECT * FROM captures WHERE via_id = ? AND ref = ?', viaId, ref)), existing: true });
+    return json({ id, status: 'uploading', questionsUrl: `${env.SITE_URL}/c/${id}#${t}` }, 201);
+  }
+  m = rest.match(/^([\w-]{36})(?:\/(link|file|send))?$/) || stop('Not found.', 404);
+  const c = (await one(env, 'SELECT * FROM captures WHERE id = ? AND via_id = ?', m[1], viaId)) || stop('There is no such upload from this connection.', 404);
+  if (!m[2] && method === 'GET') return json({ ...sentView(env, c), files: await all(env, `SELECT name, size, kind FROM files WHERE capture_id = ? AND status <> 'uploading' ORDER BY created_at LIMIT 200`, c.id) });
+  if (c.status !== 'uploading') stop('This upload is already sent. Start a new one to add more.', 409);
+  if (m[2] === 'link' && method === 'POST') { const b = await body(request); try { const f = await open(b.url, str(b.name, 170), env.DEV === '1'), had = await one(env, `SELECT id, name FROM files WHERE capture_id = ? AND name = ? AND size = ? AND status = 'ok'`, c.id, f.name, f.size); if (had) { await f.body.cancel().catch(() => {}); return json(had); } return json(await keep(env, c, f), 201); } catch (e) { if (e instanceof Refused) stop(e.message); throw e; } }
+  if (m[2] === 'file' && method === 'PUT') return json(await keep(env, c, { name: str(url.searchParams.get('name'), 170), size: Number(request.headers.get('x-size')), body: request.body }), 201);
+  if (m[2] === 'send' && method === 'POST') {
+    const f = await one(env, `SELECT COUNT(*) n FROM files WHERE capture_id = ? AND status = 'ok'`, c.id);
+    if (!f.n) stop('Add at least one file first.');
+    const won = await run(env, `UPDATE captures SET status = 'needs_info', submitted_at = ?, updated_at = ? WHERE id = ? AND status = 'uploading'`, now(), now(), c.id);
+    if (!won.meta.changes) stop('This upload is already sent.', 409);
+    await log(env, c.id, c.via, 'sent');
+    let v = await relabel(env, c.id); const a = parse(c.answers, {}), asks = (id) => v.issues.some((i) => i.id === id);
+    if ((asks('source') && a.hint?.source) || (asks('date') && a.hint?.date)) { // what the platform told us, only where the files say nothing
+      if (asks('source') && a.hint.source) a.source = a.hint.source;
+      if (asks('date') && a.hint.date) a.date = a.hint.date;
+      await run(env, 'UPDATE captures SET answers = ? WHERE id = ?', JSON.stringify(a), c.id); v = await relabel(env, c.id);
+    }
+    return json(sentView(env, await one(env, 'SELECT * FROM captures WHERE id = ?', c.id)));
+  }
+  return stop('Not found.', 404);
+}
+const PER_HOUR_VIA = 200; // new uploads per connection per hour
+const sentView = (env, c) => ({ id: c.id, ref: c.ref || null, status: c.status, questions: c.status === 'needs_info' ? parse(c.issues, []).map((i) => i.id) : [], reason: ['rejected', 'failed'].includes(c.status) ? c.review_note : '', page: c.status === 'published' ? `${env.SITE_URL}/place/${c.place_id}` : null });
+/** Stores one whole file and reads what it says about itself. */
+async function keep(env, c, { name, size, body: stream }) {
+  const e = M.extOf(name);
+  const refuse = async (m, s) => { await stream?.cancel().catch(() => {}); stop(m, s); };
+  if (!M.ALLOWED.includes(e)) await refuse(`${name || 'That file'}: this type can't be used. Send photos, videos, .las/.laz/.ply scans, or .csv/.json readings, with the right ending in the name.`);
+  if (!(size > 0) || !stream) await refuse(`${name} is empty.`);
+  if (size > MAX_FILE || (M.SENSOR.includes(e) && size > MAX_TABLE)) await refuse(`${name} is too big.`, 413);
+  const s = await one(env, 'SELECT COUNT(*) n, COALESCE(SUM(size),0) s FROM files WHERE capture_id = ?', c.id);
+  if (s.n >= MAX_FILES || s.s + size > MAX_CAPTURE) await refuse('One upload can hold 1,500 files or 12 GB. Split it into two.', 413);
+  const f = { id: uid(), capture_id: c.id, name, size, upload_id: null }; f.key = `raw/${c.id}/${f.id}.${e}`;
+  await run(env, 'INSERT INTO files (id, capture_id, key, name, size, created_at) VALUES (?,?,?,?,?,?)', f.id, c.id, f.key, name, size, now());
+  try {
+    const { readable, writable } = new FixedLengthStream(size), sent = stream.pipeTo(writable), put = env.FILES.put(f.key, readable);
+    const [o] = await Promise.all([put, sent]); if (o.size !== size) throw new Error('size');
+  } catch (x) { console.error('keep', x?.message); await dropFile(env, f); stop(`${name} did not arrive completely. Send it again.`); }
+  return finishFile(env, f);
+}
+/** What may leave: published uploads, oldest change first, so a reader can carry on from where it stopped. Never the sender. */
+async function outgoing(env, url) {
+  const [t, id] = [Number(url.searchParams.get('t')) || 0, str(url.searchParams.get('id'), 40)], n = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 100));
+  const rows = await all(env, `SELECT c.id, c.status, c.what, c.title, c.taken_at, c.published_at, c.sources, c.updated_at, c.place_id, p.name pname, p.lat, p.lng, p.lg_id, p.private_place FROM captures c LEFT JOIN places p ON p.id = c.place_id
+    WHERE c.published_at IS NOT NULL AND c.updated_at <= ?1 AND (c.updated_at > ?2 OR (c.updated_at = ?2 AND c.id > ?3)) ORDER BY c.updated_at, c.id LIMIT ?4`, now() - 2000, t, id, n);
+  const js = await all(env, `SELECT id, capture_id, recipe, output_key, output_size FROM jobs WHERE status = 'done' AND output_key IS NOT NULL AND capture_id IN (SELECT value FROM json_each(?))`, JSON.stringify(rows.map((r) => r.id)));
+  return { more: rows.length === n, uploads: rows.map((c) => (c.status !== 'published' || c.lat == null ? { id: c.id, state: 'removed', updatedAt: c.updated_at } : { id: c.id, state: 'published', updatedAt: c.updated_at, type: c.what || 'place', placeId: c.place_id, name: c.pname, ...shown(c), lgId: c.lg_id, takenAt: c.taken_at, publishedAt: c.published_at, sources: parse(c.sources, []),
+    page: `${env.SITE_URL}/place/${c.place_id}`, models: js.filter((j) => j.capture_id === c.id).map((j) => ({ url: `${env.SITE_URL}/media/model/${j.id}`, format: M.extOf(j.output_key), bytes: j.output_size, kind: j.recipe === 'pointcloud' ? 'scan' : 'scene' })) })) };
 }
 
 // ── The processing helper (GPU machine or notebook) asks for work ────────────

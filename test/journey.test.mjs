@@ -1,5 +1,6 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { photo, server } from './helpers.mjs';
 let S;
 before(async () => { S = await server(8791); }); after(() => S?.stop());
@@ -98,6 +99,40 @@ test('camera stills stay hidden until looked at', async () => {
   const pid = (await decide(d.id, 'approve')).j.placeId; assert.equal((await http('GET', `/api/places/${pid}`)).j.captures[0].pictures.length, 0);
   const f = (await http('GET', `/desk/captures/${d.id}`, { h: R })).j.files[0]; assert.equal(f.status, 'held');
   await decide(d.id, 'stills', { seen: [f.id], keep: [f.id] }); const p = (await http('GET', `/api/places/${pid}`)).j.captures[0].pictures; assert.equal(p.length, 1); assert.equal((await http('GET', p[0].url)).s, 200);
+});
+const V = { 'x-via-id': 'link-1' };
+const later = () => new Promise((r) => setTimeout(r, 2300));
+test('another platform sends a file, the missing details are filled in here, and only published work goes out', async () => {
+  assert.equal((await http('POST', '/api/intake', { h: V, body: { consent: true } })).s, 404, 'not reachable from the web');
+  const go = (m, p, x = {}) => http(m, `/desk/intake${p}`, { ...x, h: { ...V, ...x.h } });
+  assert.equal((await go('POST', '', { body: { title: 'x' } })).s, 400, 'needs consent'); for (const bad of [{ what: 'castle' }, { source: 'x' }, { position: { lat: 'a' } }, { takenAt: '2999-01-01' }, { contact: '!' }]) assert.equal((await go('POST', '', { body: { consent: true, ...bad } })).s, 400, JSON.stringify(bad));
+  const body = { via: 'WhatsApp', ref: 'm1', consent: true, title: 'From WhatsApp', what: 'tree', contact: '9811111111' };
+  const c = (await go('POST', '', { body })).j; assert.match(c.questionsUrl, new RegExp(`/c/${c.id}#[0-9a-f]{48}$`));
+  const again = (await go('POST', '', { body })).j; assert.equal(again.id, c.id); assert.equal(again.existing, true); assert.equal(again.questionsUrl, undefined, 'the private link is given once');
+  const bare = photo({}), up = (id, name, data, size = data.length) => go('PUT', `/${id}/file?name=${name}`, { raw: data, h: { 'x-size': String(size) } });
+  assert.equal((await go('POST', `/${c.id}/send`)).s, 400, 'no files yet'); assert.equal((await up(c.id, 'a.exe', bare)).s, 400); assert.equal((await up(c.id, 'a.jpg', bare, bare.length + 9)).s, 400, 'cut short');
+  assert.equal((await up(c.id, 'a.jpg', bare)).s, 201); assert.equal((await http('GET', `/desk/intake/${c.id}`, { h: { 'x-via-id': 'link-2' } })).s, 404, 'another connection cannot see it');
+  const s = (await go('POST', `/${c.id}/send`)).j; assert.equal(s.status, 'needs_info'); assert.ok(s.questions.includes('location') && s.questions.includes('date')); assert.equal((await go('POST', `/${c.id}/send`)).s, 409);
+  const seen = (await http('GET', '/desk/queue', { h: R })).j.captures.find((x) => x.id === c.id); assert.equal(seen.via, 'WhatsApp');
+  const known = { location: { lat: 27.95, lng: 85.15 }, date: '2026-12-02', source: 'phone' }; let v = seen;
+  while (v.status === 'needs_info') { const k = v.issues[0].id, r = await decide(c.id, 'answer', { question: k, value: known[k] }); assert.equal(r.s, 200, k); v = r.j; }
+  assert.equal(v.status, 'in_review'); assert.equal((await http('GET', `/desk/captures/${c.id}`, { h: R })).j.events.find((e) => e.action === 'answered location').actor, 'ram@example.org');
+  const out = async (q = '') => (await http('GET', `/desk/out${q}`)).j.uploads; await later(); assert.equal((await out()).some((u) => u.id === c.id), false, 'not before approval');
+  await decide(c.id, 'approve', { privatePlace: true }); await later();
+  const o = (await out()).find((u) => u.id === c.id); assert.equal(o.state, 'published'); assert.equal(o.type, 'tree'); assert.equal(o.approximate, true); assert.equal(JSON.stringify(o).includes('9811111111'), false); assert.equal(o.via, undefined);
+  assert.equal((await go('GET', `/${c.id}`)).j.page.endsWith(`/place/${o.placeId}`), true);
+  assert.equal((await out(`?t=${o.updatedAt}&id=${o.id}`)).some((u) => u.id === c.id), false, 'carries on after the last one');
+  await decide(c.id, 'unpublish'); await later(); assert.deepEqual(Object.keys((await out(`?t=${o.updatedAt}&id=${o.id}`)).find((u) => u.id === c.id)).sort(), ['id', 'state', 'updatedAt']);
+});
+test('a file is fetched from a link, and what the platform says fills only the gaps', async () => {
+  const data = photo({ date: '2026:12:03 10:00:00' }), host = createServer((q, r) => { if (q.url === '/hop') return r.writeHead(302, { location: '/a' }).end(); if (q.url === '/out') return r.writeHead(302, { location: 'http://10.0.0.1/x.jpg' }).end(); if (q.url === '/page') return r.writeHead(200, { 'content-type': 'text/html' }).end('<p>Sign in'); if (q.url === '/gone') return r.writeHead(404).end(); r.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': data.length, 'content-disposition': 'attachment; filename="tree one.jpg"' }).end(data); });
+  await new Promise((r) => host.listen(8796, '127.0.0.1', r)); const U = 'http://127.0.0.1:8796';
+  try {
+    const go = (m, p, x = {}) => http(m, `/desk/intake${p}`, { ...x, h: V }), c = (await go('POST', '', { body: { via: 'Drive', consent: true, position: { lat: 27.96, lng: 85.15 }, takenAt: '2020-01-01', source: 'phone' } })).j;
+    for (const [p, why] of [['/page', /web page/], ['/gone', /404/], ['/out', /https/]]) { const r = await go('POST', `/${c.id}/link`, { body: { url: U + p } }); assert.equal(r.s, 400, p); assert.match(r.j.error, why); }
+    const f = await go('POST', `/${c.id}/link`, { body: { url: `${U}/hop` } }); assert.equal(f.s, 201); assert.equal(f.j.name, 'tree one.jpg'); assert.equal((await go('POST', `/${c.id}/link`, { body: { url: `${U}/a` } })).j.id, f.j.id, 'the same file twice is kept once');
+    const s = (await go('POST', `/${c.id}/send`)).j; assert.equal(s.status, 'in_review'); const d = (await http('GET', `/desk/captures/${c.id}`, { h: R })).j; assert.equal(d.files.length, 1); assert.equal(new Date(d.takenAt).getUTCFullYear(), 2026, 'the date in the file wins'); assert.equal(d.lat, 27.96);
+  } finally { host.close(); }
 });
 test('abuse: wrong types, oversized pieces, too many starts', async () => {
   const c = await start(); assert.equal((await put(c, 'virus.exe', Buffer.from('x'))).s, 400); assert.equal((await http('POST', `/api/captures/${c.id}/files`, { h: c.h, body: { name: 'a.mp4', size: 9e12 } })).s, 413);

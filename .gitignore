@@ -6,3 +6,4 @@ work/
 capture-keys.txt
 wrangler.test.jsonc
 node_modules
+wrangler.x.jsonc
